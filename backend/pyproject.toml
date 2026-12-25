@@ -1,0 +1,51 @@
+[project]
+name = "crowncloud-backend"
+version = "0.1.0"
+description = "CrownCloud private self-hosted drive backend API"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic>=1.14,<2.0",
+    "argon2-cffi>=23.1,<26.0",
+    "cryptography>=44.0,<47.0",
+    "email-validator>=2.2,<3.0",
+    "fastapi>=0.115,<1.0",
+    "httpx>=0.28,<1.0",
+    "psutil>=6.1,<8.0",
+    "pydantic>=2.10,<3.0",
+    "pydantic-settings>=2.7,<3.0",
+    "pyotp>=2.9,<3.0",
+    "sqlalchemy>=2.0.36,<3.0",
+    "uvicorn[standard]>=0.34,<1.0",
+]
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.23,<5.0",
+    "pytest>=8.3,<10.0",
+    "pytest-asyncio>=0.25,<2.0",
+    "pyyaml>=6.0,<7.0",
+    "ruff>=0.8,<1.0",
+]
+
+[project.scripts]
+crowncloud-cli = "app.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008", "E501"]
