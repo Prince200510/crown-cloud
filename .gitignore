@@ -17,10 +17,12 @@ frontend/.vite/
 playwright-report/
 test-results/
 
-# Local secrets, runtime data, SQLite sidecars, logs, backups, keys
+# Local secrets, runtime data, SQLite sidecars, logs, backups, keys, tools
 .env
 .env.*
+*.env
 !.env.example
+!*.env.example
 *.db
 *.db-wal
 *.db-shm
@@ -31,13 +33,19 @@ test-results/
 *.crt
 *.p12
 *.log
+keyring.json
+Caddyfile
+config/
+data/
 logs/
+tools/
 state/
 staging/
 objects/
 quarantine/
 backups/
 CrownCloud.xml
+CrownCloudCaddy.xml
 cloudflared.yml
 !ops/windows/*.example
 

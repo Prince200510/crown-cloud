@@ -1,0 +1,45 @@
+<!--
+  CrownCloud Backend API — WinSW Windows Service Definition Template
+  Rendered to <BaseDir>\tools\CrownCloud.xml by ops\windows\install-services.ps1.
+  Service ID MUST remain "CrownCloud" so /api/v1/admin/device reports service_status="running".
+  Zero secrets appear here; all configuration is loaded from CC_ENV_FILE and CC_KEY_FILE.
+-->
+<service>
+  <id>CrownCloud</id>
+  <name>CrownCloud API</name>
+  <description>CrownCloud private self-hosted personal drive backend API (loopback FastAPI + SQLite WAL)</description>
+
+  <executable>{{PYTHON_EXE}}</executable>
+  <arguments>-m uvicorn app.main:get_asgi_app --factory --host 127.0.0.1 --port {{API_PORT}} --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1,::1</arguments>
+  <workingdirectory>{{BACKEND_DIR}}</workingdirectory>
+
+  <env name="CC_ENV_FILE" value="{{ENV_FILE}}" />
+  <env name="PYTHONUNBUFFERED" value="1" />
+  <env name="TEMP" value="{{SERVICE_TEMP_DIR}}" />
+  <env name="TMP" value="{{SERVICE_TEMP_DIR}}" />
+  <env name="LOCALAPPDATA" value="{{SERVICE_TEMP_DIR}}" />
+
+  <!-- Least-privilege Windows Virtual Service Account (no admin rights, no interactive logon) -->
+  <serviceaccount>
+    <username>NT SERVICE\CrownCloud</username>
+  </serviceaccount>
+
+  <!-- Automatic delayed startup on Windows boot (before user login) -->
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <depend>Tcpip</depend>
+
+  <!-- Graceful stop and bounded restart backoff -->
+  <stoptimeout>30 sec</stoptimeout>
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <resetfailure>1 hour</resetfailure>
+
+  <!-- Rotating service stdout/stderr logs -->
+  <logpath>{{SERVICE_LOG_DIR}}</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>7</keepFiles>
+  </log>
+</service>

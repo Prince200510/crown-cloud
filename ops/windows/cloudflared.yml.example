@@ -1,0 +1,27 @@
+# ==============================================================================
+# CrownCloud Optional Cloudflare Named Tunnel Template (for custom domains only)
+# ==============================================================================
+# Use this ONLY if you own a custom domain (e.g., drive.yourdomain.com on Vercel
+# + api.yourdomain.com via Cloudflare Tunnel).
+# If you use Tailscale Serve/Funnel + Caddy single-origin hosting, you do NOT
+# need this file.
+#
+# Keep your real cloudflared credentials JSON in a separate directory readable
+# ONLY by the cloudflared Windows service identity (ZERO access to data\ or keys).
+# ==============================================================================
+
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: C:\ProgramData\Cloudflared\REPLACE_WITH_TUNNEL_UUID.json
+
+# Loopback-only readiness endpoint for CC_TUNNEL_METRICS_URL=http://127.0.0.1:20241/ready
+metrics: 127.0.0.1:20241
+
+ingress:
+  - hostname: api.example.com
+    service: http://127.0.0.1:8765
+    originRequest:
+      noTLSVerify: false
+      connectTimeout: 10s
+      keepAliveTimeout: 90s
+  # Mandatory fail-closed final catch-all rule
+  - service: http_status:404

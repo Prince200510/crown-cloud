@@ -1,0 +1,46 @@
+<!--
+  CrownCloud Reverse Proxy & Static UI (Caddy) — WinSW Windows Service Definition Template
+  Rendered to <BaseDir>\tools\CrownCloudCaddy.xml by ops\windows\install-services.ps1.
+  Runs under its own separate virtual identity (NT SERVICE\CrownCloudCaddy) with ZERO
+  permissions on <BaseDir>\data or <BaseDir>\config\keyring.json.
+-->
+<service>
+  <id>CrownCloudCaddy</id>
+  <name>CrownCloud Web Proxy (Caddy)</name>
+  <description>Loopback Caddy reverse proxy serving CrownCloud React UI and proxying /api/* to CrownCloud API</description>
+
+  <executable>{{CADDY_EXE}}</executable>
+  <arguments>run --config "{{CADDYFILE}}" --adapter caddyfile</arguments>
+  <workingdirectory>{{CONFIG_DIR}}</workingdirectory>
+
+  <!-- Confine Caddy state/autosave writes strictly to service-owned log/state dir -->
+  <env name="APPDATA" value="{{CADDY_STATE_DIR}}" />
+  <env name="LOCALAPPDATA" value="{{CADDY_STATE_DIR}}" />
+  <env name="XDG_CONFIG_HOME" value="{{CADDY_STATE_DIR}}" />
+  <env name="XDG_DATA_HOME" value="{{CADDY_STATE_DIR}}" />
+  <env name="TEMP" value="{{CADDY_STATE_DIR}}" />
+  <env name="TMP" value="{{CADDY_STATE_DIR}}" />
+
+  <!-- Distinct least-privilege virtual service identity (isolated from backend storage) -->
+  <serviceaccount>
+    <username>NT SERVICE\CrownCloudCaddy</username>
+  </serviceaccount>
+
+  <!-- Automatic delayed boot start after CrownCloud API -->
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <depend>Tcpip</depend>
+  <depend>CrownCloud</depend>
+
+  <stoptimeout>20 sec</stoptimeout>
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <resetfailure>1 hour</resetfailure>
+
+  <logpath>{{CADDY_LOG_DIR}}</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>7</keepFiles>
+  </log>
+</service>
