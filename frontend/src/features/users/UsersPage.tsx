@@ -150,12 +150,14 @@ export function UsersPage() {
   const availableFolders = rootsQuery.data?.personal ?? [];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">User Management</h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Manage accounts, capability masks, explicit folder grants, and active sessions.
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+            User Management
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Manage accounts, capability masks, folder grants, and active sessions.
           </p>
         </div>
         <button
@@ -181,115 +183,126 @@ export function UsersPage() {
           onRetry={() => void usersQuery.refetch()}
         />
       ) : (
-        <div className="cc-surface overflow-x-auto rounded-lg">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Email</th>
-                <th className="px-4 py-2.5 font-medium">Role / Mask</th>
-                <th className="px-4 py-2.5 font-medium">Status</th>
-                <th className="px-4 py-2.5 font-medium">Quota</th>
-                <th className="px-4 py-2.5 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {usersQuery.data.items.map((u) => {
-                const retired = Boolean(u.deleted_at);
-                return (
-                  <tr key={u.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                    <td className="px-4 py-2.5">
-                      <p className="font-medium text-slate-900 dark:text-slate-100">{u.email}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {u.totp_enabled ? "TOTP active" : "No TOTP"} · Created {formatDateTime(u.created_at)}
-                      </p>
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-700 dark:text-slate-300">
-                      {u.role} / {u.capability_mask}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs">
-                      {retired ? (
-                        <span className="rounded bg-slate-200 px-2 py-0.5 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                          Retired
-                        </span>
-                      ) : u.active ? (
-                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                          Active
-                        </span>
-                      ) : (
-                        <span className="rounded bg-amber-50 px-2 py-0.5 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                          Disabled
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
-                      {u.quota_bytes !== null ? formatBytes(u.quota_bytes) : "Unlimited"}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      {!retired && (
-                        <div className="flex flex-wrap justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void openGrantsEditor(u)}
-                            className="cc-btn-secondary px-2 py-1 text-xs"
-                          >
-                            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Grants</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResetTarget(u);
-                              setResetPw("");
-                            }}
-                            className="cc-btn-secondary px-2 py-1 text-xs"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Reset PW</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleActive(u)}
-                            className="cc-btn-secondary px-2 py-1 text-xs"
-                          >
-                            {u.active ? "Disable" : "Enable"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleRevokeSessions(u)}
-                            className="cc-btn-secondary px-2 py-1 text-xs"
-                          >
-                            Revoke Sessions
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleRetireUser(u)}
-                            className="cc-btn-danger px-2 py-1 text-xs"
-                          >
-                            <UserX className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Retire</span>
-                          </button>
+        <div className="cc-surface overflow-hidden rounded-2xl">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200/80 bg-slate-50/70 text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:border-white/[0.07] dark:bg-slate-950/50 dark:text-slate-400">
+                <tr>
+                  <th className="px-5 py-3">Account</th>
+                  <th className="px-5 py-3">Role / Mask</th>
+                  <th className="px-5 py-3">Status</th>
+                  <th className="px-5 py-3">Quota</th>
+                  <th className="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+                {usersQuery.data.items.map((u) => {
+                  const retired = Boolean(u.deleted_at);
+                  const initials = u.email.slice(0, 2).toUpperCase();
+                  return (
+                    <tr key={u.id} className="transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.03]">
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-xs font-bold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                            {initials}
+                          </div>
+                          <div>
+                            <p className="font-semibold text-slate-900 dark:text-white">{u.email}</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              {u.totp_enabled ? "TOTP active" : "No TOTP"} · Created {formatDateTime(u.created_at)}
+                            </p>
+                          </div>
                         </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-700 dark:text-slate-300">
+                        <span className="rounded-lg bg-slate-100 px-2 py-1 dark:bg-white/[0.06]">
+                          {u.role} / {u.capability_mask}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        {retired ? (
+                          <span className="rounded-full bg-slate-200 px-2.5 py-0.5 font-semibold text-slate-700 dark:bg-white/10 dark:text-slate-300">
+                            Retired
+                          </span>
+                        ) : u.active ? (
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                            Active
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                            Disabled
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-slate-500 dark:text-slate-400">
+                        {u.quota_bytes !== null ? formatBytes(u.quota_bytes) : "Unlimited"}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        {!retired && (
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void openGrantsEditor(u)}
+                              className="cc-btn-secondary px-2.5 py-1.5 text-xs"
+                            >
+                              <Shield className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
+                              <span>Grants</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetTarget(u);
+                                setResetPw("");
+                              }}
+                              className="cc-btn-secondary px-2.5 py-1.5 text-xs"
+                            >
+                              <KeyRound className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                              <span>Reset PW</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleActive(u)}
+                              className="cc-btn-secondary px-2.5 py-1.5 text-xs"
+                            >
+                              {u.active ? "Disable" : "Enable"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeSessions(u)}
+                              className="cc-btn-secondary px-2.5 py-1.5 text-xs"
+                            >
+                              Revoke
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRetireUser(u)}
+                              className="cc-btn-danger px-2.5 py-1.5 text-xs"
+                            >
+                              <UserX className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Retire</span>
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      {/* Selected User Active Sessions */}
       {selectedUser && sessionsQuery.data && (
-        <section className="cc-surface rounded-lg p-4">
+        <section className="cc-surface rounded-2xl p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               Active sessions for {selectedUser.email} ({sessionsQuery.data.items.length})
             </h2>
             <button
               type="button"
               onClick={() => void handleRevokeSessions(selectedUser)}
-              className="cc-btn-secondary px-2.5 py-1 text-xs"
+              className="cc-btn-secondary px-3 py-1.5 text-xs"
             >
               Revoke all
             </button>
@@ -297,11 +310,11 @@ export function UsersPage() {
           {sessionsQuery.data.items.length === 0 ? (
             <p className="mt-2 text-xs text-slate-500">No active sessions.</p>
           ) : (
-            <ul className="mt-2 divide-y divide-slate-200 text-xs dark:divide-slate-800">
+            <ul className="mt-3 divide-y divide-slate-200/70 text-xs dark:divide-white/[0.06]">
               {sessionsQuery.data.items.map((s) => (
-                <li key={s.id} className="flex flex-wrap justify-between gap-2 py-2">
-                  <span className="font-mono">{s.id}</span>
-                  <span className="text-slate-600 dark:text-slate-400">
+                <li key={s.id} className="flex flex-wrap justify-between gap-2 py-2.5">
+                  <span className="font-mono text-slate-800 dark:text-slate-200">{s.id}</span>
+                  <span className="text-slate-500 dark:text-slate-400">
                     IP: {s.created_ip ?? "—"} · Last active: {formatDateTime(s.last_interaction_at)}
                   </span>
                 </li>
@@ -311,11 +324,10 @@ export function UsersPage() {
         </section>
       )}
 
-      {/* Create User Dialog */}
       <ModalDialog open={createOpen} title="Create user account" onClose={() => setCreateOpen(false)}>
-        <form onSubmit={handleCreateUser} className="space-y-3">
+        <form onSubmit={handleCreateUser} className="space-y-4">
           <div>
-            <label htmlFor="cu-email" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="cu-email" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Email
             </label>
             <input
@@ -328,7 +340,7 @@ export function UsersPage() {
             />
           </div>
           <div>
-            <label htmlFor="cu-pw" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="cu-pw" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Temporary passphrase (must change on first sign-in)
             </label>
             <input
@@ -343,7 +355,7 @@ export function UsersPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="cu-role" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+              <label htmlFor="cu-role" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Role
               </label>
               <select
@@ -357,7 +369,7 @@ export function UsersPage() {
               </select>
             </div>
             <div>
-              <label htmlFor="cu-mask" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+              <label htmlFor="cu-mask" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Max capability
               </label>
               <select
@@ -374,7 +386,7 @@ export function UsersPage() {
             </div>
           </div>
           <div>
-            <label htmlFor="cu-quota" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="cu-quota" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Optional quota (GiB)
             </label>
             <input
@@ -399,7 +411,6 @@ export function UsersPage() {
         </form>
       </ModalDialog>
 
-      {/* Folder Grants Editor Dialog */}
       <ModalDialog
         open={grantsOpen}
         title={`Folder grants: ${selectedUser?.email ?? ""}`}
@@ -466,7 +477,7 @@ export function UsersPage() {
                 <button
                   type="button"
                   onClick={() => setGrantRows((prev) => prev.filter((_, i) => i !== idx))}
-                  className="cc-btn-secondary px-2 py-2 text-xs"
+                  className="cc-btn-secondary px-2.5 py-2 text-xs"
                   aria-label="Remove grant row"
                 >
                   ×
@@ -497,7 +508,6 @@ export function UsersPage() {
         </form>
       </ModalDialog>
 
-      {/* Reset Password Dialog */}
       <ModalDialog
         open={Boolean(resetTarget)}
         title={`Reset password: ${resetTarget?.email ?? ""}`}
@@ -507,7 +517,7 @@ export function UsersPage() {
       >
         <form onSubmit={handleResetPassword} className="space-y-4">
           <div>
-            <label htmlFor="rp-temp" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="rp-temp" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Temporary passphrase
             </label>
             <input

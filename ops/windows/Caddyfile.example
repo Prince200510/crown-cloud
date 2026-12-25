@@ -25,7 +25,8 @@
 	auto_https off
 }
 
-http://127.0.0.1:{{UI_PORT}} {
+http://{{API_HOST}}:{{UI_PORT}}, http://127.0.0.1:{{UI_PORT}} {
+	bind 127.0.0.1
 	header {
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
@@ -67,6 +68,7 @@ http://127.0.0.1:{{UI_PORT}} {
 
 # Loopback-only proxy readiness probe (NOT exposed by Tailscale)
 http://127.0.0.1:{{READINESS_PORT}} {
+	bind 127.0.0.1
 	handle /ready {
 		header Cache-Control "private, no-store"
 		respond "ok" 200

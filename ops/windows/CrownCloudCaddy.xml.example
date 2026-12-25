@@ -23,7 +23,8 @@
 
   <!-- Distinct least-privilege virtual service identity (isolated from backend storage) -->
   <serviceaccount>
-    <username>NT SERVICE\CrownCloudCaddy</username>
+    <domain>NT SERVICE</domain>
+    <user>CrownCloudCaddy</user>
   </serviceaccount>
 
   <!-- Automatic delayed boot start after CrownCloud API -->

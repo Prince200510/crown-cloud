@@ -17,6 +17,9 @@ from app.api.dependencies import (
 from app.api.errors import ProblemError, get_request_id
 from app.api.schemas.models import (
     BreadcrumbItem,
+    BulkNodeIdsRequest,
+    BulkNodesResponse,
+    BulkTransferRequest,
     CreateFolderRequest,
     CreateFolderResponse,
     NodeDetailResponse,
@@ -44,6 +47,7 @@ from app.security.policy import (
 )
 from app.security.sessions import AuthenticatedContext
 from app.services.audit import record_audit_event
+from app.storage import local_drive
 from app.storage.names import apply_blind_suffix, validate_and_normalize_name
 
 router = APIRouter(tags=["Browse"])
@@ -87,6 +91,9 @@ async def list_roots(
     rt: AppRuntime = Depends(get_runtime),
     ctx: AuthenticatedContext = Depends(require_auth),
 ) -> RootsResponse:
+    if rt.settings.is_local_drive_mode:
+        personal, shared = local_drive.list_roots(rt.settings, ctx.user)
+        return RootsResponse(personal=personal, shared=shared)
     with read_session(rt.session_factory) as db:
         personal, shared = list_user_roots(db, ctx.user)
     return RootsResponse(
@@ -110,6 +117,12 @@ async def list_nodes(
 ) -> NodeListResponse:
     if not parent and not q:
         raise ProblemError(422, "validation_error", "Either 'parent' or search query 'q' is required.")
+
+    if rt.settings.is_local_drive_mode:
+        crumbs, items, next_cur = local_drive.list_nodes(
+            rt.settings, ctx.user, parent=parent, q=q, sort=sort, cursor=cursor, limit=limit
+        )
+        return NodeListResponse(breadcrumbs=crumbs, items=items, next_cursor=next_cur)
 
     start_idx = 0
     if cursor:
@@ -219,6 +232,10 @@ async def get_node(
     rt: AppRuntime = Depends(get_runtime),
     ctx: AuthenticatedContext = Depends(require_auth),
 ) -> NodeDetailResponse:
+    if rt.settings.is_local_drive_mode:
+        summary, crumbs = local_drive.get_node_detail(rt.settings, ctx.user, id)
+        response.headers["ETag"] = _node_etag(summary.revision)
+        return NodeDetailResponse(node=summary, breadcrumbs=crumbs)
     with read_session(rt.session_factory) as db:
         row = db.execute(
             select(Node, StorageObject)
@@ -244,6 +261,9 @@ async def list_recent_files(
     rt: AppRuntime = Depends(get_runtime),
     ctx: AuthenticatedContext = Depends(require_auth),
 ) -> RecentListResponse:
+    if rt.settings.is_local_drive_mode:
+        items, next_cur = local_drive.list_recent_files(rt.settings, ctx.user, cursor=cursor, limit=limit)
+        return RecentListResponse(items=items, next_cursor=next_cur)
     if ctx.user.role != "admin" and (ctx.user.capability_mask & MASK_R) == 0:
         raise ProblemError(403, "read_required", "Read permission is required to view recent files.")
 
@@ -293,6 +313,21 @@ async def create_folder(
     rt: AppRuntime = Depends(get_runtime),
     ctx: AuthenticatedContext = Depends(require_mutation_auth),
 ) -> CreateFolderResponse:
+    if rt.settings.is_local_drive_mode:
+        res = local_drive.create_folder(rt.settings, ctx.user, parent_id=body.parent_id, name=body.name)
+        with write_transaction(rt.session_factory) as db:
+            record_audit_event(
+                db,
+                action="node.create_folder",
+                result="success",
+                actor_id=ctx.user.id,
+                target_type="node",
+                target_id=res.id,
+                request_id=get_request_id(request),
+                context={"parent_id": res.parent_id, "local_drive": True},
+                logger=rt.logger,
+            )
+        return res
     base_name, base_key = validate_and_normalize_name(body.name)
     rid = get_request_id(request)
     now = utc_now_iso()
@@ -416,6 +451,24 @@ async def rename_node(
     ctx: AuthenticatedContext = Depends(require_mutation_auth),
 ) -> NodeSummary:
     expected_rev = _parse_if_match_revision(if_match)
+    if rt.settings.is_local_drive_mode:
+        summary = local_drive.rename_node(
+            rt.settings, ctx.user, node_id=id, new_name=body.name, expected_rev=expected_rev
+        )
+        with write_transaction(rt.session_factory) as db:
+            record_audit_event(
+                db,
+                action="node.rename",
+                result="success",
+                actor_id=ctx.user.id,
+                target_type="node",
+                target_id=summary.id,
+                request_id=get_request_id(request),
+                context={"revision": summary.revision, "local_drive": True},
+                logger=rt.logger,
+            )
+        response.headers["ETag"] = _node_etag(summary.revision)
+        return summary
     new_name, new_key = validate_and_normalize_name(body.name)
     rid = get_request_id(request)
     now = utc_now_iso()
@@ -496,6 +549,22 @@ async def trash_node(
     ctx: AuthenticatedContext = Depends(require_mutation_auth),
 ) -> Response:
     rid = get_request_id(request)
+    if rt.settings.is_local_drive_mode:
+        local_drive.trash_node(rt.settings, ctx.user, node_id=id)
+        with write_transaction(rt.session_factory) as db:
+            record_audit_event(
+                db,
+                action="node.trash",
+                result="success",
+                actor_id=ctx.user.id,
+                target_type="node",
+                target_id=id,
+                request_id=rid,
+                context={"local_drive": True},
+                logger=rt.logger,
+            )
+        response.status_code = 204
+        return response
     now = utc_now_iso()
 
     with write_transaction(rt.session_factory) as db:
@@ -545,5 +614,93 @@ async def trash_node(
             logger=rt.logger,
         )
 
+    response.status_code = 204
+    return response
+
+
+@router.post("/nodes/move", response_model=BulkNodesResponse)
+async def move_nodes_bulk(
+    body: BulkTransferRequest,
+    request: Request,
+    rt: AppRuntime = Depends(get_runtime),
+    ctx: AuthenticatedContext = Depends(require_mutation_auth),
+) -> BulkNodesResponse:
+    if not rt.settings.is_local_drive_mode:
+        raise ProblemError(400, "unsupported_mode", "Move is supported in Live Local Drive mode.")
+    moved = local_drive.move_nodes(
+        rt.settings,
+        ctx.user,
+        node_ids=body.node_ids,
+        destination_parent_id=body.destination_parent_id,
+    )
+    with write_transaction(rt.session_factory) as db:
+        record_audit_event(
+            db,
+            action="node.move",
+            result="success",
+            actor_id=ctx.user.id,
+            target_type="node",
+            target_id=body.destination_parent_id,
+            request_id=get_request_id(request),
+            context={"count": len(moved)},
+            logger=rt.logger,
+        )
+    return BulkNodesResponse(items=moved)
+
+
+@router.post("/nodes/copy", response_model=BulkNodesResponse)
+async def copy_nodes_bulk(
+    body: BulkTransferRequest,
+    request: Request,
+    rt: AppRuntime = Depends(get_runtime),
+    ctx: AuthenticatedContext = Depends(require_mutation_auth),
+) -> BulkNodesResponse:
+    if not rt.settings.is_local_drive_mode:
+        raise ProblemError(400, "unsupported_mode", "Copy is supported in Live Local Drive mode.")
+    copied = local_drive.copy_nodes(
+        rt.settings,
+        ctx.user,
+        node_ids=body.node_ids,
+        destination_parent_id=body.destination_parent_id,
+    )
+    with write_transaction(rt.session_factory) as db:
+        record_audit_event(
+            db,
+            action="node.copy",
+            result="success",
+            actor_id=ctx.user.id,
+            target_type="node",
+            target_id=body.destination_parent_id,
+            request_id=get_request_id(request),
+            context={"count": len(copied)},
+            logger=rt.logger,
+        )
+    return BulkNodesResponse(items=copied)
+
+
+@router.post("/nodes/bulk-trash", status_code=204)
+async def bulk_trash_nodes(
+    body: BulkNodeIdsRequest,
+    request: Request,
+    response: Response,
+    rt: AppRuntime = Depends(get_runtime),
+    ctx: AuthenticatedContext = Depends(require_mutation_auth),
+) -> Response:
+    if not rt.settings.is_local_drive_mode:
+        raise ProblemError(400, "unsupported_mode", "Bulk trash is supported in Live Local Drive mode.")
+    for nid in body.node_ids:
+        local_drive.trash_node(rt.settings, ctx.user, node_id=nid)
+    with write_transaction(rt.session_factory) as db:
+        record_audit_event(
+            db,
+            action="node.bulk_trash",
+            result="success",
+            actor_id=ctx.user.id,
+            target_type="node",
+            target_id=body.node_ids[0],
+            request_id=get_request_id(request),
+            context={"count": len(body.node_ids)},
+            logger=rt.logger,
+        )
     response.status_code = 204
     return response

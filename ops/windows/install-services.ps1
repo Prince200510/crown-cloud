@@ -380,13 +380,17 @@ $caddyXml = $caddyXmlTemplate.
     Replace("{{CADDY_LOG_DIR}}", $caddyLogDir)
 [System.IO.File]::WriteAllText($caddyWrapperXml, $caddyXml, (New-Object System.Text.UTF8Encoding($false)))
 
-# Install services and enable unrestricted service SIDs
+# Install services and enforce least-privilege virtual service accounts + unrestricted service SIDs
 & $apiWrapperExe install
 if ($LASTEXITCODE -ne 0) { throw "Failed to install CrownCloud Windows service." }
+& sc.exe config CrownCloud obj= "NT SERVICE\CrownCloud" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Failed to assign NT SERVICE\CrownCloud identity." }
 & sc.exe sidtype CrownCloud unrestricted | Out-Null
 
 & $caddyWrapperExe install
 if ($LASTEXITCODE -ne 0) { throw "Failed to install CrownCloudCaddy Windows service." }
+& sc.exe config CrownCloudCaddy obj= "NT SERVICE\CrownCloudCaddy" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Failed to assign NT SERVICE\CrownCloudCaddy identity." }
 & sc.exe sidtype CrownCloudCaddy unrestricted | Out-Null
 
 # --- 11. Apply least-privilege NTFS ACLs ---

@@ -35,6 +35,7 @@ from app.db.models import (
 from app.security.policy import resolve_folder_access
 from app.security.sessions import AuthenticatedContext
 from app.services.audit import record_audit_event
+from app.storage import local_drive
 from app.storage.names import apply_blind_suffix, validate_and_normalize_name
 from app.storage.transfers import (
     check_upload_capacity,
@@ -84,6 +85,31 @@ async def create_upload(
             errors=[{"field": "Idempotency-Key", "code": "invalid_header", "message": "Required 8-128 chars."}],
         )
     idem_key = idempotency_key.strip()
+    if rt.settings.is_local_drive_mode:
+        res = local_drive.create_upload(
+            rt.settings,
+            ctx.user,
+            parent_id=body.parent_id,
+            name=body.name,
+            declared_size=body.declared_size,
+            client_sha256=body.client_sha256,
+            declared_mime=body.declared_mime,
+            idem_key=idem_key,
+        )
+        with write_transaction(rt.session_factory) as db:
+            record_audit_event(
+                db,
+                action="upload.initiated",
+                result="success",
+                actor_id=ctx.user.id,
+                target_type="upload",
+                target_id=res.id,
+                bytes_count=body.declared_size,
+                request_id=get_request_id(request),
+                context={"parent_id": res.parent_id, "local_drive": True},
+                logger=rt.logger,
+            )
+        return res
     base_name, base_key = validate_and_normalize_name(body.name)
     rid = get_request_id(request)
     now_dt = datetime.now(UTC)
@@ -233,6 +259,8 @@ async def get_upload_status(
     rt: AppRuntime = Depends(get_runtime),
     ctx: AuthenticatedContext = Depends(require_auth),
 ) -> UploadStatusResponse:
+    if rt.settings.is_local_drive_mode:
+        return local_drive.get_upload(rt.settings, ctx.user, id)
     with read_session(rt.session_factory) as db:
         up = db.execute(select(Upload).where(Upload.id == id)).scalar_one_or_none()
         if up is None or (up.owner_id != ctx.user.id and ctx.user.role != "admin"):
@@ -249,6 +277,10 @@ async def cancel_upload(
     ctx: AuthenticatedContext = Depends(require_mutation_auth),
 ) -> Response:
     rid = get_request_id(request)
+    if rt.settings.is_local_drive_mode:
+        await local_drive.cancel_upload(rt.settings, rt.upload_locks, ctx.user, id)
+        response.status_code = 204
+        return response
     now = utc_now_iso()
     lock = rt.upload_locks.get_lock(id)
     async with lock:
@@ -305,6 +337,25 @@ async def upload_part(
             errors=[{"field": "X-Part-SHA256", "code": "invalid_sha256", "message": "Expected 64 lowercase hex chars."}],
         )
 
+    if rt.settings.is_local_drive_mode:
+        durable_offset, declared_size, dup = await local_drive.receive_upload_part(
+            rt.settings,
+            rt.upload_locks,
+            upload_id=id,
+            owner=ctx.user,
+            offset=offset,
+            expected_sha256=x_part_sha256,
+            body_stream=request.stream(),
+        )
+        if not dup:
+            rt.transfer_counters.add_received(durable_offset - offset)
+        return UploadPartAckResponse(
+            upload_id=id,
+            durable_offset=durable_offset,
+            declared_size=declared_size,
+            duplicate_ack=dup,
+        )
+
     durable_offset, declared_size, dup = await receive_upload_part(
         rt.session_factory,
         rt.settings,
@@ -338,6 +389,24 @@ async def complete_upload(
     rid = get_request_id(request)
     now = utc_now_iso()
     job_run_id = str(uuid.uuid4())
+
+    if rt.settings.is_local_drive_mode:
+        await local_drive.begin_complete_upload(rt.settings, rt.upload_locks, ctx.user, id)
+        background_tasks.add_task(
+            local_drive.finalize_local_upload_job,
+            rt.settings,
+            rt.upload_locks,
+            upload_id=id,
+            logger=rt.logger,
+        )
+        status_url = f"/api/v1/uploads/{id}"
+        response.headers["Location"] = status_url
+        return UploadAcceptedResponse(
+            upload_id=id,
+            job_run_id=job_run_id,
+            status="completing",
+            status_url=status_url,
+        )
 
     lock = rt.upload_locks.get_lock(id)
     async with lock:

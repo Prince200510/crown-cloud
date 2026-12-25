@@ -35,6 +35,7 @@ from app.security.policy import (
 from app.security.sessions import AuthenticatedContext
 from app.services.audit import record_audit_event
 from app.services.jobs import execute_purge_job, queue_purge_subtree
+from app.storage import local_drive
 from app.storage.names import validate_and_normalize_name
 from app.storage.volume import VolumeHealth
 
@@ -48,6 +49,9 @@ async def list_trash(
     rt: AppRuntime = Depends(get_runtime),
     ctx: AuthenticatedContext = Depends(require_auth),
 ) -> TrashListResponse:
+    if rt.settings.is_local_drive_mode:
+        items, next_cur = local_drive.list_trash(rt.settings, ctx.user, cursor=cursor, limit=limit)
+        return TrashListResponse(items=items, next_cursor=next_cur)
     if ctx.user.role != "admin" and ctx.user.capability_mask != MASK_RW:
         raise ProblemError(403, "permission_denied", "Read-write permission is required to view Trash.")
 
@@ -103,6 +107,23 @@ async def restore_trash_item(
     rt: AppRuntime = Depends(get_runtime),
     ctx: AuthenticatedContext = Depends(require_mutation_auth),
 ) -> NodeSummary:
+    if rt.settings.is_local_drive_mode:
+        summary = local_drive.restore_trash_item(
+            rt.settings, ctx.user, trash_id=id, new_name=body.new_name if body is not None else None
+        )
+        with write_transaction(rt.session_factory) as db:
+            record_audit_event(
+                db,
+                action="node.restore",
+                result="success",
+                actor_id=ctx.user.id,
+                target_type="node",
+                target_id=summary.id,
+                request_id=get_request_id(request),
+                context={"local_drive": True},
+                logger=rt.logger,
+            )
+        return summary
     if ctx.user.role != "admin" and ctx.user.capability_mask != MASK_RW:
         raise ProblemError(403, "permission_denied", "Read-write permission is required to restore items.")
 
@@ -200,6 +221,21 @@ async def purge_trash_item(
     _vol: VolumeHealth = Depends(require_objects_volume),
 ) -> PurgeAcceptedResponse:
     rid = get_request_id(request)
+    if rt.settings.is_local_drive_mode:
+        local_drive.purge_trash_item(rt.settings, trash_id=id, confirm_name=body.confirm_name)
+        with write_transaction(rt.session_factory) as db:
+            record_audit_event(
+                db,
+                action="node.purge",
+                result="success",
+                actor_id=ctx.user.id,
+                target_type="node",
+                target_id=id,
+                request_id=rid,
+                context={"local_drive": True},
+                logger=rt.logger,
+            )
+        return PurgeAcceptedResponse(job_run_id=rid, node_id=id, status="queued")
     with write_transaction(rt.session_factory) as db:
         node = db.execute(select(Node).where(Node.id == id, Node.state == "trashed")).scalar_one_or_none()
         if node is None:

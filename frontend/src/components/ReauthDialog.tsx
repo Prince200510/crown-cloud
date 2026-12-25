@@ -49,7 +49,7 @@ export function ReauthDialog() {
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <ErrorBanner message={error} />}
         <div>
-          <label htmlFor="reauth-password" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor="reauth-password" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
             Current password
           </label>
           <input
@@ -64,7 +64,7 @@ export function ReauthDialog() {
         </div>
         {user?.totp_enabled && (
           <div>
-            <label htmlFor="reauth-totp" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="reauth-totp" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Authenticator or recovery code
             </label>
             <input
@@ -75,7 +75,7 @@ export function ReauthDialog() {
               autoComplete="one-time-code"
               value={totpCode}
               onChange={(e) => setTotpCode(e.target.value)}
-              className="cc-input"
+              className="cc-input font-mono"
               placeholder="6-digit code or XXXX-XXXX-XXXX-XXXX"
             />
           </div>

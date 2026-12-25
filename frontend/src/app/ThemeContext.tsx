@@ -17,7 +17,6 @@ function readStoredTheme(): ThemeMode {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (raw === "dark" || raw === "light") return raw;
   } catch {
-    // Ignore storage access errors
   }
   return "light";
 }
@@ -33,10 +32,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       root.classList.remove("dark");
     }
     try {
-      // Theme preference is the ONLY item CrownCloud ever writes to localStorage.
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
-      // Ignore storage errors
     }
   }, [theme]);
 

@@ -74,7 +74,7 @@ def set_challenge_cookie(response: Response, settings: Settings, raw_token: str)
         key=CHALLENGE_COOKIE_NAME,
         value=raw_token,
         max_age=CHALLENGE_TTL_SECONDS,
-        path="/api/v1/auth",
+        path="/",
         secure=settings.cookie_secure,
         httponly=True,
         samesite="lax",
@@ -84,7 +84,7 @@ def set_challenge_cookie(response: Response, settings: Settings, raw_token: str)
 def clear_challenge_cookie(response: Response, settings: Settings) -> None:
     response.delete_cookie(
         key=CHALLENGE_COOKIE_NAME,
-        path="/api/v1/auth",
+        path="/",
         secure=settings.cookie_secure,
         httponly=True,
         samesite="lax",

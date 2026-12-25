@@ -1,12 +1,15 @@
 from __future__ import annotations
 import json
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from app.api.dependencies import (
     AppRuntime,
     get_runtime,
     require_admin,
+    require_admin_mutation,
     require_auth,
     require_heartbeat_auth,
 )
@@ -17,6 +20,7 @@ from app.api.schemas.models import (
     AdminBackupsResponse,
     AdminDeviceResponse,
     AdminJobsResponse,
+    AdminLogsResponse,
     BackupRunItem,
     DashboardResponse,
     HeartbeatResponse,
@@ -24,6 +28,7 @@ from app.api.schemas.models import (
     NodeSummary,
     PhysicalVolumeMetrics,
     StorageResponse,
+    StoreCheckResponse,
 )
 from app.db.engine import read_session
 from app.db.models import (
@@ -40,7 +45,8 @@ from app.db.models import (
 from app.db.repositories import decode_cursor, encode_cursor
 from app.security.policy import MASK_R, MASK_RW, list_readable_folder_ids, resolve_node_access
 from app.security.sessions import AuthenticatedContext
-from app.services.metrics import collect_admin_device_metrics, get_physical_volume_metrics
+from app.services.metrics import collect_admin_device_metrics, get_physical_volume_metrics, get_wal_size_bytes
+from app.storage import local_drive
 from app.storage.transfers import ACTIVE_UPLOAD_STATUSES
 from app.storage.volume import check_volume_health
 
@@ -50,6 +56,19 @@ router = APIRouter(tags=["Operations"])
 def _compute_storage_response(db, rt: AppRuntime, user: User) -> StorageResponse:
     physical_dict = get_physical_volume_metrics(rt.settings) if user.role == "admin" else None
     physical = PhysicalVolumeMetrics(**physical_dict) if physical_dict else None
+
+    if rt.settings.is_local_drive_mode:
+        pending_bytes = sum(
+            u.declared_size - u.durable_offset for u in local_drive.list_active_uploads(rt.settings, user)
+        )
+        return StorageResponse(
+            physical=physical,
+            logical_used_bytes=physical.used_bytes if physical else 0,
+            pending_reserved_bytes=pending_bytes,
+            quota_bytes=user.quota_bytes,
+            accessible_file_count=None,
+            accessible_folder_count=None,
+        )
 
     if user.role == "admin":
         logical_bytes = int(
@@ -166,7 +185,10 @@ async def get_dashboard(
         storage = _compute_storage_response(db, rt, ctx.user)
 
         recent_files: list[NodeSummary] = []
-        if ctx.user.role == "admin" or (ctx.user.capability_mask & MASK_R) != 0:
+        if rt.settings.is_local_drive_mode:
+            if ctx.user.role == "admin" or (ctx.user.capability_mask & MASK_R) != 0:
+                recent_files, _ = local_drive.list_recent_files(rt.settings, ctx.user, limit=10)
+        elif ctx.user.role == "admin" or (ctx.user.capability_mask & MASK_R) != 0:
             readable = list_readable_folder_ids(db, ctx.user)
             if readable:
                 rows = db.execute(
@@ -219,10 +241,13 @@ async def get_dashboard(
             for e in ev_rows
         ]
 
-        up_stmt = select(Upload).where(Upload.status.in_(ACTIVE_UPLOAD_STATUSES)).order_by(Upload.updated_at.desc()).limit(20)
-        if ctx.user.role != "admin":
-            up_stmt = up_stmt.where(Upload.owner_id == ctx.user.id)
-        active_uploads = [to_upload_status(u) for u in db.execute(up_stmt).scalars().all()]
+        if rt.settings.is_local_drive_mode:
+            active_uploads = local_drive.list_active_uploads(rt.settings, ctx.user)
+        else:
+            up_stmt = select(Upload).where(Upload.status.in_(ACTIVE_UPLOAD_STATUSES)).order_by(Upload.updated_at.desc()).limit(20)
+            if ctx.user.role != "admin":
+                up_stmt = up_stmt.where(Upload.owner_id == ctx.user.id)
+            active_uploads = [to_upload_status(u) for u in db.execute(up_stmt).scalars().all()]
 
     return DashboardResponse(
         storage=storage,
@@ -370,6 +395,57 @@ async def list_admin_jobs(
             for j in page
         ],
         next_cursor=next_cur,
+    )
+
+
+@router.get("/admin/logs", response_model=AdminLogsResponse)
+async def get_admin_logs(
+    source: Literal["api", "caddy", "audit"] = Query(default="api"),
+    lines: int = Query(default=120, ge=10, le=500),
+    rt: AppRuntime = Depends(get_runtime),
+    _ctx: AuthenticatedContext = Depends(require_admin),
+) -> AdminLogsResponse:
+    logs_root = rt.settings.cc_log_dir.parent
+    if source == "api":
+        log_path = logs_root / "services" / "CrownCloud.err.log"
+    elif source == "caddy":
+        log_path = logs_root / "caddy" / "CrownCloudCaddy.err.log"
+    else:
+        log_path = rt.settings.cc_log_dir / "crowncloud.jsonl"
+
+    if not log_path.is_file():
+        return AdminLogsResponse(source=source, lines=[], file_size_bytes=0)
+
+    try:
+        size = int(log_path.stat().st_size)
+        read_bytes = min(size, 256 * 1024)
+        with open(log_path, "rb") as fh:
+            if size > read_bytes:
+                fh.seek(size - read_bytes)
+            chunk = fh.read(read_bytes).decode("utf-8", errors="replace")
+        tail = [ln for ln in chunk.splitlines() if ln.strip()][-lines:]
+        return AdminLogsResponse(source=source, lines=tail, file_size_bytes=size)
+    except OSError:
+        return AdminLogsResponse(source=source, lines=["Unable to read log file with current permissions."], file_size_bytes=0)
+
+
+@router.post("/admin/check-store", response_model=StoreCheckResponse)
+async def run_admin_store_check(
+    rt: AppRuntime = Depends(get_runtime),
+    _ctx: AuthenticatedContext = Depends(require_admin_mutation),
+) -> StoreCheckResponse:
+    health = check_volume_health(rt.settings, rt.store_uuid, check_objects=True)
+    with read_session(rt.session_factory) as db:
+        quick = str(db.execute(text("PRAGMA quick_check")).scalar_one_or_none() or "unknown")
+    ok = bool(health.state_ok and health.objects_ok and quick.lower() == "ok")
+    return StoreCheckResponse(
+        ok=ok,
+        sqlite_integrity=quick,
+        state_ok=health.state_ok,
+        objects_ok=health.objects_ok,
+        filesystem=health.filesystem,
+        wal_size_bytes=get_wal_size_bytes(rt.settings.db_path),
+        checked_at=utc_now_iso(),
     )
 
 

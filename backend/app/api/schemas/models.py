@@ -251,6 +251,44 @@ class CreateFolderResponse(StrictModel):
     created_at: str
 
 
+class BulkTransferRequest(StrictModel):
+    node_ids: list[str] = Field(min_length=1, max_length=200)
+    destination_parent_id: str = Field(min_length=1, max_length=1024)
+
+
+class BulkNodeIdsRequest(StrictModel):
+    node_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class BulkNodesResponse(StrictModel):
+    items: list[NodeSummary]
+
+
+class ZipDownloadRequest(StrictModel):
+    node_ids: list[str] = Field(min_length=1, max_length=200)
+    filename: str | None = Field(default=None, max_length=180)
+
+
+class SaveTextRequest(StrictModel):
+    content: str = Field(max_length=2_100_000)
+
+
+class AdminLogsResponse(StrictModel):
+    source: Literal["api", "caddy", "audit"]
+    lines: list[str]
+    file_size_bytes: int
+
+
+class StoreCheckResponse(StrictModel):
+    ok: bool
+    sqlite_integrity: str
+    state_ok: bool
+    objects_ok: bool
+    filesystem: str | None
+    wal_size_bytes: int
+    checked_at: str
+
+
 class RenameNodeRequest(StrictModel):
     name: str = Field(min_length=1, max_length=255)
 
@@ -386,19 +424,63 @@ class HeartbeatResponse(StrictModel):
     idle_expires_at: str
 
 
+class ServiceHealthItem(StrictModel):
+    name: str
+    label: str
+    status: Literal["running", "stopped", "unknown"]
+
+
+class MountedVolumeItem(StrictModel):
+    mountpoint: str
+    fstype: str
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+    used_percent: float
+
+
+class NetworkInterfaceItem(StrictModel):
+    name: str
+    ipv4: str
+    speed_mbps: int
+    is_up: bool
+
+
 class AdminDeviceResponse(StrictModel):
     sampled_at: str
     hostname: str
     os_version: str
     cpu_percent: float
+    cpu_per_core: list[float] = Field(default_factory=list)
+    cpu_cores_logical: int = 1
+    cpu_cores_physical: int | None = None
+    cpu_freq_mhz: float | None = None
     memory_total_bytes: int
     memory_used_bytes: int
+    memory_available_bytes: int = 0
+    memory_percent: float = 0.0
+    swap_total_bytes: int = 0
+    swap_used_bytes: int = 0
+    swap_percent: float = 0.0
     boot_time: str
+    uptime_seconds: int = 0
     machine_net_bytes_sent: int
     machine_net_bytes_recv: int
+    disk_read_bytes: int = 0
+    disk_write_bytes: int = 0
     app_bytes_sent: int
     app_bytes_received: int
     service_status: Literal["running", "stopped", "unknown"]
+    services: list[ServiceHealthItem] = Field(default_factory=list)
+    volumes: list[MountedVolumeItem] = Field(default_factory=list)
+    network_interfaces: list[NetworkInterfaceItem] = Field(default_factory=list)
+    active_connections: int = 0
+    process_rss_bytes: int = 0
+    process_cpu_percent: float = 0.0
+    process_threads: int = 0
+    process_uptime_seconds: int = 0
+    battery_percent: float | None = None
+    power_plugged: bool | None = None
     tunnel_ready: bool | None
     smart_status: str | None
     sqlite_version: str

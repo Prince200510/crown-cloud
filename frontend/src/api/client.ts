@@ -1,17 +1,13 @@
-/**
- * Typed CrownCloud API client.
- * - Uses `credentials: "include"` on every request.
- * - Keeps CSRF tokens strictly in JS memory (NEVER localStorage or sessionStorage).
- * - Parses RFC 7807 `application/problem+json` errors into `ApiError`.
- */
 import type {
   ActivityListResponse,
   AdminBackupsResponse,
   AdminDeviceResponse,
   AdminJobsResponse,
+  AdminLogsResponse,
   AdminUserRecord,
   AuthenticatedResponse,
   AuthMeResponse,
+  BulkNodesResponse,
   ChallengeRequiredResponse,
   ChangePasswordRequest,
   CreateFolderRequest,
@@ -27,6 +23,7 @@ import type {
   NodeSortOption,
   NodeSummary,
   ProblemDetail,
+  PublicShareMetaResponse,
   PurgeAcceptedResponse,
   PurgeConfirmRequest,
   PutUserGrantsRequest,
@@ -38,11 +35,15 @@ import type {
   RestoreTrashRequest,
   RootsResponse,
   SessionListResponse,
+  ShareLinkItem,
+  ShareListResponse,
   StorageResponse,
+  StoreCheckResponse,
   TotpConfirmRequest,
   TotpConfirmResponse,
   TotpEnrollResponse,
   TrashListResponse,
+  UnlockShareResponse,
   UpdateUserRequest,
   UploadAcceptedResponse,
   UploadStatusResponse,
@@ -54,7 +55,6 @@ import type {
 const RAW_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || "/api/v1";
 export const API_BASE_URL = RAW_BASE.replace(/\/+$/, "");
 
-// Strictly in-memory CSRF token (never persisted to browser storage)
 let memoryCsrfToken: string | null = null;
 let onUnauthorizedHandler: (() => void) | null = null;
 
@@ -176,8 +176,32 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
   return (await resp.json()) as T;
 }
 
+export async function downloadZipBundle(nodeIds: string[], filename = "CrownCloud-Archive.zip"): Promise<void> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (memoryCsrfToken) {
+    headers["X-CSRF-Token"] = memoryCsrfToken;
+  }
+  const resp = await fetch(`${API_BASE_URL}/files/zip`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ node_ids: nodeIds, filename }),
+  });
+  if (!resp.ok) {
+    throw await parseError(resp);
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename.toLowerCase().endsWith(".zip") ? filename : `${filename}.zip`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 export const api = {
-  // --- Auth ---
   login(body: LoginRequest) {
     return apiRequest<AuthenticatedResponse | ChallengeRequiredResponse>("/auth/login", {
       method: "POST",
@@ -221,7 +245,6 @@ export const api = {
     return apiRequest<CsrfResponse>("/auth/csrf", { skipAuthRedirect: true });
   },
 
-  // --- MFA ---
   totpEnroll() {
     return apiRequest<TotpEnrollResponse>("/auth/totp/enroll", { method: "POST", csrf: true });
   },
@@ -235,7 +258,6 @@ export const api = {
     return apiRequest<RecoveryCodesResponse>("/auth/recovery-codes/rotate", { method: "POST", csrf: true });
   },
 
-  // --- Admin Users & Grants ---
   listUsers(includeDeleted = false, cursor?: string) {
     const qs = new URLSearchParams({ include_deleted: String(includeDeleted) });
     if (cursor) qs.set("cursor", cursor);
@@ -274,7 +296,6 @@ export const api = {
     return apiRequest<void>(`/users/${encodeURIComponent(id)}/sessions`, { method: "DELETE", csrf: true });
   },
 
-  // --- Browse & Nodes ---
   listRoots() {
     return apiRequest<RootsResponse>("/roots");
   },
@@ -310,8 +331,65 @@ export const api = {
   trashNode(id: string) {
     return apiRequest<void>(`/nodes/${encodeURIComponent(id)}`, { method: "DELETE", csrf: true });
   },
+  moveNodes(nodeIds: string[], destinationParentId: string) {
+    return apiRequest<BulkNodesResponse>("/nodes/move", {
+      method: "POST",
+      body: { node_ids: nodeIds, destination_parent_id: destinationParentId },
+      csrf: true,
+    });
+  },
+  copyNodes(nodeIds: string[], destinationParentId: string) {
+    return apiRequest<BulkNodesResponse>("/nodes/copy", {
+      method: "POST",
+      body: { node_ids: nodeIds, destination_parent_id: destinationParentId },
+      csrf: true,
+    });
+  },
+  bulkTrashNodes(nodeIds: string[]) {
+    return apiRequest<void>("/nodes/bulk-trash", {
+      method: "POST",
+      body: { node_ids: nodeIds },
+      csrf: true,
+    });
+  },
+  saveFileText(id: string, content: string) {
+    return apiRequest<NodeSummary>(`/files/${encodeURIComponent(id)}/text`, {
+      method: "PUT",
+      body: { content },
+      csrf: true,
+    });
+  },
 
-  // --- Uploads ---
+  createShare(body: { node_id: string; expires_hours: number; password?: string | null }) {
+    return apiRequest<ShareLinkItem>("/shares", { method: "POST", body, csrf: true });
+  },
+  listShares() {
+    return apiRequest<ShareListResponse>("/shares");
+  },
+  revokeShare(token: string) {
+    return apiRequest<void>(`/shares/${encodeURIComponent(token)}`, { method: "DELETE", csrf: true });
+  },
+  getPublicShare(token: string, access?: string | null) {
+    const qs = access ? `?access=${encodeURIComponent(access)}` : "";
+    return apiRequest<PublicShareMetaResponse>(`/public/shares/${encodeURIComponent(token)}${qs}`, {
+      skipAuthRedirect: true,
+    });
+  },
+  unlockPublicShare(token: string, password: string) {
+    return apiRequest<UnlockShareResponse>(`/public/shares/${encodeURIComponent(token)}/unlock`, {
+      method: "POST",
+      body: { password },
+      skipAuthRedirect: true,
+    });
+  },
+  publicShareDownloadUrl(token: string, access?: string | null, inline = false): string {
+    const qs = new URLSearchParams();
+    if (access) qs.set("access", access);
+    if (inline) qs.set("inline", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return `${API_BASE_URL}/public/shares/${encodeURIComponent(token)}/download${suffix}`;
+  },
+
   createUpload(body: CreateUploadRequest, idempotencyKey: string) {
     return apiRequest<UploadStatusResponse>("/uploads", {
       method: "POST",
@@ -333,7 +411,6 @@ export const api = {
     });
   },
 
-  // --- Trash & Recovery ---
   listTrash(cursor?: string) {
     const qs = new URLSearchParams();
     if (cursor) qs.set("cursor", cursor);
@@ -355,7 +432,6 @@ export const api = {
     });
   },
 
-  // --- Operations & Monitoring ---
   dashboard() {
     return apiRequest<DashboardResponse>("/dashboard");
   },
@@ -389,11 +465,21 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return apiRequest<AdminJobsResponse>(`/admin/jobs${suffix}`);
   },
+  adminLogs(source: "api" | "caddy" | "audit", lines = 120) {
+    const qs = new URLSearchParams({ source, lines: String(lines) });
+    return apiRequest<AdminLogsResponse>(`/admin/logs?${qs.toString()}`);
+  },
+  adminCheckStore() {
+    return apiRequest<StoreCheckResponse>("/admin/check-store", { method: "POST", csrf: true });
+  },
 
   fileContentUrl(id: string): string {
     return `${API_BASE_URL}/files/${encodeURIComponent(id)}/content`;
   },
   filePreviewUrl(id: string): string {
     return `${API_BASE_URL}/files/${encodeURIComponent(id)}/preview`;
+  },
+  fileThumbUrl(id: string, width = 400): string {
+    return `${API_BASE_URL}/files/${encodeURIComponent(id)}/thumb?w=${width}`;
   },
 };

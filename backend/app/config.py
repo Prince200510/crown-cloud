@@ -122,6 +122,7 @@ class Settings(BaseSettings):
 
     cc_volume_guid: str | None = Field(default=None, alias="CC_VOLUME_GUID")
     cc_storage_root: Path = Field(alias="CC_STORAGE_ROOT")
+    cc_local_drive_root: Path | None = Field(default=None, alias="CC_LOCAL_DRIVE_ROOT")
     cc_db_path: Path | None = Field(default=None, alias="CC_DB_PATH")
     cc_key_file: Path = Field(alias="CC_KEY_FILE")
     cc_log_dir: Path = Field(alias="CC_LOG_DIR")
@@ -161,7 +162,7 @@ class Settings(BaseSettings):
             return None
         return v
 
-    @field_validator("cc_db_path", "cc_scanner_path", "cc_backup_root", mode="before")
+    @field_validator("cc_db_path", "cc_scanner_path", "cc_backup_root", "cc_local_drive_root", mode="before")
     @classmethod
     def _empty_path_to_none(cls, v: object) -> object:
         if isinstance(v, str) and not v.strip():
@@ -196,6 +197,8 @@ class Settings(BaseSettings):
         _reject_unc_path(self.cc_log_dir, "CC_LOG_DIR")
         if self.cc_db_path is not None:
             _reject_unc_path(self.cc_db_path, "CC_DB_PATH")
+        if self.cc_local_drive_root is not None:
+            _reject_unc_path(self.cc_local_drive_root, "CC_LOCAL_DRIVE_ROOT")
         if self.cc_backup_root is not None:
             _reject_unc_path(self.cc_backup_root, "CC_BACKUP_ROOT")
 
@@ -262,6 +265,18 @@ class Settings(BaseSettings):
     @property
     def objects_dir(self) -> Path:
         return self.cc_storage_root / "objects"
+
+    @property
+    def local_trash_dir(self) -> Path:
+        return self.cc_storage_root / "local-trash"
+
+    @property
+    def local_uploads_dir(self) -> Path:
+        return self.staging_dir / "local-uploads"
+
+    @property
+    def is_local_drive_mode(self) -> bool:
+        return self.cc_local_drive_root is not None
 
     @property
     def sentinel_path(self) -> Path:

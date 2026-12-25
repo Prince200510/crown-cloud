@@ -11,6 +11,7 @@ import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { FilesPage } from "../features/files/FilesPage";
 import { RecentFilesPage } from "../features/recent/RecentFilesPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
+import { PublicSharePage } from "../features/shares/PublicSharePage";
 import { SharedFoldersPage } from "../features/shared/SharedFoldersPage";
 import { TrashPage } from "../features/trash/TrashPage";
 import { UsersPage } from "../features/users/UsersPage";
@@ -60,6 +61,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/s/:token" element={<PublicSharePage />} />
       <Route path="/*" element={<ProtectedRoutes />} />
     </Routes>
   );

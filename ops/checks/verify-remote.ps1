@@ -56,8 +56,8 @@ function Invoke-Probe {
         TimeoutSec         = 10
         ErrorAction        = "Stop"
     }
-    if ($null -ne $Body) { $params["Body"] = $Body }
-    if ($null -ne $ContentType) { $params["ContentType"] = $ContentType }
+    if (-not [string]::IsNullOrEmpty($Body)) { $params["Body"] = $Body }
+    if (-not [string]::IsNullOrEmpty($ContentType)) { $params["ContentType"] = $ContentType }
 
     try {
         $r = Invoke-WebRequest @params

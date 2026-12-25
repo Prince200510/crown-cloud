@@ -1,7 +1,3 @@
-/**
- * Clean TypeScript aliases directly referencing the OpenAPI-generated contract (`./generated.ts`).
- * Run `npm run gen:api` whenever `docs/openapi.yaml` changes to detect drift at compile time.
- */
 import type { components } from "./generated";
 
 export type Schemas = components["schemas"];
@@ -67,11 +63,108 @@ export type DashboardResponse = Schemas["DashboardResponse"];
 export type HeartbeatResponse = Schemas["HeartbeatResponse"];
 export type ActivityItem = Schemas["ActivityItem"];
 export type ActivityListResponse = Schemas["ActivityListResponse"];
-export type AdminDeviceResponse = Schemas["AdminDeviceResponse"];
 export type BackupRunItem = Schemas["BackupRunItem"];
 export type AdminBackupsResponse = Schemas["AdminBackupsResponse"];
 export type JobItem = Schemas["JobItem"];
 export type AdminJobsResponse = Schemas["AdminJobsResponse"];
+
+export interface ServiceHealthItem {
+  name: string;
+  label: string;
+  status: "running" | "stopped" | "unknown";
+}
+
+export interface MountedVolumeItem {
+  mountpoint: string;
+  fstype: string;
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+  used_percent: number;
+}
+
+export interface NetworkInterfaceItem {
+  name: string;
+  ipv4: string;
+  speed_mbps: number;
+  is_up: boolean;
+}
+
+export type AdminDeviceResponse = Schemas["AdminDeviceResponse"] & {
+  cpu_per_core?: number[];
+  cpu_cores_logical?: number;
+  cpu_cores_physical?: number | null;
+  cpu_freq_mhz?: number | null;
+  memory_available_bytes?: number;
+  memory_percent?: number;
+  swap_total_bytes?: number;
+  swap_used_bytes?: number;
+  swap_percent?: number;
+  uptime_seconds?: number;
+  disk_read_bytes?: number;
+  disk_write_bytes?: number;
+  services?: ServiceHealthItem[];
+  volumes?: MountedVolumeItem[];
+  network_interfaces?: NetworkInterfaceItem[];
+  active_connections?: number;
+  process_rss_bytes?: number;
+  process_cpu_percent?: number;
+  process_threads?: number;
+  process_uptime_seconds?: number;
+  battery_percent?: number | null;
+  power_plugged?: boolean | null;
+};
+
+export interface ShareLinkItem {
+  token: string;
+  url: string;
+  node_id: string;
+  name: string;
+  kind: "folder" | "file";
+  expires_at: string;
+  has_password: boolean;
+  created_at: string;
+}
+
+export interface ShareListResponse {
+  items: ShareLinkItem[];
+}
+
+export interface PublicShareMetaResponse {
+  token: string;
+  name: string;
+  kind: "folder" | "file";
+  byte_count: number | null;
+  detected_mime: string | null;
+  expires_at: string;
+  password_required: boolean;
+  unlocked: boolean;
+}
+
+export interface UnlockShareResponse {
+  access_token: string;
+  expires_at: string;
+}
+
+export interface AdminLogsResponse {
+  source: "api" | "caddy" | "audit";
+  lines: string[];
+  file_size_bytes: number;
+}
+
+export interface StoreCheckResponse {
+  ok: boolean;
+  sqlite_integrity: string;
+  state_ok: boolean;
+  objects_ok: boolean;
+  filesystem: string | null;
+  wal_size_bytes: number;
+  checked_at: string;
+}
+
+export interface BulkNodesResponse {
+  items: NodeSummary[];
+}
 
 export type NodeSortOption =
   | "name_asc"

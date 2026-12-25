@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
-import { Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { ArrowRight, Cloud, KeyRound, Lock, Mail, Moon, ShieldCheck, Sun } from "lucide-react";
 import { ApiError, api } from "../../api/client";
 import { useAuth } from "../../app/AuthContext";
 import { useTheme } from "../../app/ThemeContext";
@@ -95,160 +95,197 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-10 dark:bg-slate-950">
-      <div className="mb-4 flex w-full max-w-md items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Lock className="h-5 w-5 text-blue-600" aria-hidden="true" />
-          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">CrownCloud</h1>
-        </div>
+    <div className="cc-canvas relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-12">
+      <div className="fixed top-5 right-5 z-20">
         <button
           type="button"
           onClick={toggleTheme}
           aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+          className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-slate-200/90 bg-white/85 text-slate-700 shadow-sm backdrop-blur-xl transition-all hover:border-indigo-300 hover:text-indigo-600 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:border-indigo-500/40"
         >
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>
       </div>
 
-      <div className="cc-surface w-full max-w-md rounded-lg p-6">
-        {step === "credentials" && (
-          <form onSubmit={handleCredentialsSubmit} className="space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Sign in</h2>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                Enter your CrownCloud account credentials.
-              </p>
-            </div>
-            {error && <ErrorBanner message={error} />}
-            <div>
-              <label htmlFor="login-email" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                Email
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                required
-                autoComplete="username"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="cc-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="login-password" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                Password
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="cc-input"
-              />
-            </div>
-            <button type="submit" disabled={submitting} className="cc-btn-primary w-full">
-              {submitting ? "Signing in..." : "Sign in"}
-            </button>
-          </form>
-        )}
+      <div className="cc-animate-in relative z-10 w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-md">
+            <Cloud className="h-7 w-7" aria-hidden="true" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">CrownCloud</h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Your private self-hosted cloud drive
+          </p>
+        </div>
 
-        {step === "totp_verify" && (
-          <form onSubmit={handleMfaSubmit} className="space-y-4">
-            <div className="flex items-start gap-2">
-              <ShieldCheck className="mt-0.5 h-5 w-5 text-blue-600" aria-hidden="true" />
+        <div className="cc-surface rounded-3xl p-7 shadow-2xl">
+          {step === "credentials" && (
+            <form onSubmit={handleCredentialsSubmit} className="space-y-5">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Two-factor verification
+                <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
+                  Welcome back
                 </h2>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                  Enter the 6-digit code from your authenticator app or a single-use recovery code.
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Sign in to access your live drive workspace.
                 </p>
               </div>
-            </div>
-            {error && <ErrorBanner message={error} />}
-            <div>
-              <label htmlFor="mfa-code" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                Verification code
-              </label>
-              <input
-                id="mfa-code"
-                type="text"
-                required
-                autoComplete="one-time-code"
-                value={mfaCode}
-                onChange={(e) => setMfaCode(e.target.value)}
-                className="cc-input font-mono"
-                placeholder="123456 or XXXX-XXXX-XXXX-XXXX"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setStep("credentials");
-                  setChallengeCsrf(null);
-                  setError(null);
-                }}
-                className="cc-btn-secondary"
-              >
-                Back
+              {error && <ErrorBanner message={error} />}
+              <div className="space-y-3.5">
+                <div>
+                  <label htmlFor="login-email" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Email address
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      autoComplete="username"
+                      placeholder="you@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="cc-input pl-10"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="login-password" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="login-password"
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="cc-input pl-10"
+                    />
+                  </div>
+                </div>
+              </div>
+              <button type="submit" disabled={submitting} className="cc-btn-primary h-11 w-full">
+                <span>{submitting ? "Signing in..." : "Sign in"}</span>
+                {!submitting && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
               </button>
-              <button type="submit" disabled={submitting} className="cc-btn-primary">
-                {submitting ? "Verifying..." : "Verify"}
-              </button>
-            </div>
-          </form>
-        )}
+            </form>
+          )}
 
-        {step === "password_change" && (
-          <form onSubmit={handlePasswordChangeSubmit} className="space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Change password required
-              </h2>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                Set a unique passphrase of at least 12 characters before continuing.
-              </p>
-            </div>
-            {error && <ErrorBanner message={error} />}
-            <div>
-              <label htmlFor="new-pw" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                New passphrase
-              </label>
-              <input
-                id="new-pw"
-                type="password"
-                required
-                minLength={12}
-                autoComplete="new-password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="cc-input"
-              />
-            </div>
-            <div>
-              <label htmlFor="confirm-pw" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                Confirm passphrase
-              </label>
-              <input
-                id="confirm-pw"
-                type="password"
-                required
-                minLength={12}
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="cc-input"
-              />
-            </div>
-            <button type="submit" disabled={submitting} className="cc-btn-primary w-full">
-              {submitting ? "Updating..." : "Update password and sign in"}
-            </button>
-          </form>
-        )}
+          {step === "totp_verify" && (
+            <form onSubmit={handleMfaSubmit} className="space-y-5">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                    Two-factor verification
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Enter your 6-digit authenticator code or a single-use recovery code.
+                  </p>
+                </div>
+              </div>
+              {error && <ErrorBanner message={error} />}
+              <div>
+                <label htmlFor="mfa-code" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Verification code
+                </label>
+                <div className="relative">
+                  <KeyRound
+                    className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="mfa-code"
+                    type="text"
+                    required
+                    autoComplete="one-time-code"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    className="cc-input pl-10 font-mono"
+                    placeholder="123456 or XXXX-XXXX-XXXX-XXXX"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep("credentials");
+                    setChallengeCsrf(null);
+                    setError(null);
+                  }}
+                  className="cc-btn-secondary"
+                >
+                  Back
+                </button>
+                <button type="submit" disabled={submitting} className="cc-btn-primary">
+                  {submitting ? "Verifying..." : "Verify"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === "password_change" && (
+            <form onSubmit={handlePasswordChangeSubmit} className="space-y-5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Set new passphrase
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Choose a unique passphrase of at least 12 characters before continuing.
+                </p>
+              </div>
+              {error && <ErrorBanner message={error} />}
+              <div className="space-y-3.5">
+                <div>
+                  <label htmlFor="new-pw" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    New passphrase
+                  </label>
+                  <input
+                    id="new-pw"
+                    type="password"
+                    required
+                    minLength={12}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="cc-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="confirm-pw" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Confirm passphrase
+                  </label>
+                  <input
+                    id="confirm-pw"
+                    type="password"
+                    required
+                    minLength={12}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="cc-input"
+                  />
+                </div>
+              </div>
+              <button type="submit" disabled={submitting} className="cc-btn-primary h-11 w-full">
+                {submitting ? "Updating..." : "Update password and sign in"}
+              </button>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

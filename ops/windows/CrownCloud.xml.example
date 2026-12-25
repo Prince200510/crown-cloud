@@ -21,7 +21,8 @@
 
   <!-- Least-privilege Windows Virtual Service Account (no admin rights, no interactive logon) -->
   <serviceaccount>
-    <username>NT SERVICE\CrownCloud</username>
+    <domain>NT SERVICE</domain>
+    <user>CrownCloud</user>
   </serviceaccount>
 
   <!-- Automatic delayed startup on Windows boot (before user login) -->

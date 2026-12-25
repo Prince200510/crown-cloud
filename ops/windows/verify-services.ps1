@@ -83,8 +83,8 @@ try {
     $listeners = Get-NetTCPConnection -State Listen -ErrorAction Stop
     foreach ($p in @($ApiPort, $UiPort, $ReadinessPort)) {
         $portListeners = @($listeners | Where-Object { $_.LocalPort -eq $p })
-        $hasLoopback = ($portListeners | Where-Object { $_.LocalAddress -in @("127.0.0.1", "::1") }).Count -gt 0
-        $hasNonLoopback = ($portListeners | Where-Object { $_.LocalAddress -notin @("127.0.0.1", "::1") }).Count -gt 0
+        $hasLoopback = @($portListeners | Where-Object { $_.LocalAddress -in @("127.0.0.1", "::1") }).Count -gt 0
+        $hasNonLoopback = @($portListeners | Where-Object { $_.LocalAddress -notin @("127.0.0.1", "::1") }).Count -gt 0
         Check-Assert ($hasLoopback -and -not $hasNonLoopback) "Port $p loopback bind" "Bound strictly to loopback." "Port $p missing loopback or bound to non-loopback address!"
     }
 } catch {

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RotateCcw, Trash2 } from "lucide-react";
+import { File as FileIcon, Folder, RotateCcw, Trash2 } from "lucide-react";
 import { ApiError, api } from "../../api/client";
 import type { TrashItem } from "../../api/types";
 import { useAuth } from "../../app/AuthContext";
@@ -72,11 +72,13 @@ export function TrashPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">Trash</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Trashed items retain their bytes until permanently purged by an administrator.
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+          Trash
+        </h1>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Trashed items stay recoverable until permanently purged by an administrator.
         </p>
       </div>
 
@@ -95,80 +97,92 @@ export function TrashPage() {
           onRetry={() => void query.refetch()}
         />
       ) : query.data.items.length === 0 ? (
-        <EmptyState title="Trash is empty" />
+        <EmptyState title="Trash is empty" description="Deleted folders and files will appear here for safe recovery." />
       ) : (
-        <div className="cc-surface overflow-x-auto rounded-lg">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Item</th>
-                <th className="px-4 py-2.5 font-medium">Type</th>
-                <th className="px-4 py-2.5 font-medium">Size</th>
-                <th className="px-4 py-2.5 font-medium">Trashed</th>
-                {user?.role === "admin" && <th className="px-4 py-2.5 font-medium">Preserved Grants</th>}
-                <th className="px-4 py-2.5 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {query.data.items.map((item) => (
-                <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                  <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">{item.name}</td>
-                  <td className="px-4 py-2.5 text-xs uppercase text-slate-600 dark:text-slate-400">{item.kind}</td>
-                  <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
-                    {formatBytes(item.byte_count)}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
-                    {formatDateTime(item.trashed_at)}
-                  </td>
-                  {user?.role === "admin" && (
-                    <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
-                      {item.nested_grants_count !== null ? item.nested_grants_count : "—"}
+        <div className="cc-surface overflow-hidden rounded-2xl">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200/80 bg-slate-50/70 text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:border-white/[0.07] dark:bg-slate-950/50 dark:text-slate-400">
+                <tr>
+                  <th className="px-5 py-3">Item</th>
+                  <th className="px-5 py-3">Type</th>
+                  <th className="px-5 py-3">Size</th>
+                  <th className="px-5 py-3">Trashed</th>
+                  {user?.role === "admin" && <th className="px-5 py-3">Grants</th>}
+                  <th className="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+                {query.data.items.map((item) => (
+                  <tr key={item.id} className="transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[0.03]">
+                    <td className="px-5 py-3.5 font-medium text-slate-900 dark:text-slate-100">
+                      <span className="inline-flex items-center gap-3">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400">
+                          {item.kind === "folder" ? <Folder className="h-4 w-4 text-indigo-500" /> : <FileIcon className="h-4 w-4" />}
+                        </span>
+                        <span>{item.name}</span>
+                      </span>
                     </td>
-                  )}
-                  <td className="px-4 py-2.5">
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActionError(null);
-                          setRestoreTarget(item);
-                          setRestoreNewName("");
-                        }}
-                        className="cc-btn-secondary px-2.5 py-1 text-xs"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Restore</span>
-                      </button>
-                      {user?.role === "admin" && (
+                    <td className="px-5 py-3.5 text-xs">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 uppercase dark:bg-white/[0.06] dark:text-slate-300">
+                        {item.kind}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-slate-500 dark:text-slate-400">
+                      {formatBytes(item.byte_count)}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-slate-500 dark:text-slate-400">
+                      {formatDateTime(item.trashed_at)}
+                    </td>
+                    {user?.role === "admin" && (
+                      <td className="px-5 py-3.5 text-xs text-slate-500 dark:text-slate-400">
+                        {item.nested_grants_count !== null ? item.nested_grants_count : "—"}
+                      </td>
+                    )}
+                    <td className="px-5 py-3.5">
+                      <div className="flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => {
                             setActionError(null);
-                            setPurgeTarget(item);
-                            setPurgeConfirm("");
+                            setRestoreTarget(item);
+                            setRestoreNewName("");
                           }}
-                          className="cc-btn-danger px-2.5 py-1 text-xs"
+                          className="cc-btn-secondary px-3 py-1.5 text-xs"
                         >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Purge</span>
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Restore</span>
                         </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                        {user?.role === "admin" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionError(null);
+                              setPurgeTarget(item);
+                              setPurgeConfirm("");
+                            }}
+                            className="cc-btn-danger px-3 py-1.5 text-xs"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Purge</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      {/* Restore Dialog (with optional rename to resolve collisions) */}
       <ModalDialog
         open={Boolean(restoreTarget)}
         title="Restore item"
         description={
           restoreTarget
-            ? `Restore "${restoreTarget.name}" to its original folder. Supply a new name if a sibling with that name now exists.`
+            ? `Restore "${restoreTarget.name}" back to its original folder. Supply a new name if a sibling with that name now exists.`
             : undefined
         }
         onClose={() => setRestoreTarget(null)}
@@ -183,7 +197,7 @@ export function TrashPage() {
           className="space-y-4"
         >
           <div>
-            <label htmlFor="restore-new-name" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="restore-new-name" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Optional new name
             </label>
             <input
@@ -206,7 +220,6 @@ export function TrashPage() {
         </form>
       </ModalDialog>
 
-      {/* Admin Permanent Purge Confirmation Dialog */}
       <ModalDialog
         open={Boolean(purgeTarget)}
         title="Permanently purge item"
@@ -220,7 +233,7 @@ export function TrashPage() {
       >
         <form onSubmit={handlePurgeSubmit} className="space-y-4">
           <div>
-            <label htmlFor="purge-confirm-input" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="purge-confirm-input" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Type "{purgeTarget?.name}" to confirm
             </label>
             <input

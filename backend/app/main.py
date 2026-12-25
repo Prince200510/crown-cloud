@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.dependencies import AppRuntime
 from app.api.errors import get_request_id, problem_response, register_exception_handlers
-from app.api.routes import activity, auth, downloads, grants, monitoring, nodes, trash, uploads, users
+from app.api.routes import activity, auth, downloads, grants, monitoring, nodes, shares, trash, uploads, users
 from app.config import KeyRing, Settings, get_settings
 from app.db.engine import create_db_engine, make_session_factory, verify_db_startup
 from app.services.audit import close_rotating_logger, configure_rotating_logger
@@ -109,7 +109,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
         response = await call_next(request)
-        response.headers["Cache-Control"] = "private, no-store"
+        if request.url.path.endswith("/thumb") and response.status_code == 200:
+            response.headers["Cache-Control"] = "private, max-age=3600"
+        else:
+            response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -132,6 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_v1.include_router(trash.router)
     api_v1.include_router(monitoring.router)
     api_v1.include_router(activity.router)
+    api_v1.include_router(shares.router)
     app.include_router(api_v1)
 
     return app
