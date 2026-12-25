@@ -1,0 +1,49 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+playwright-report/
+test-results/
+
+# Local secrets, runtime data, SQLite sidecars, logs, backups, keys
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.key
+*.pem
+*.crt
+*.p12
+*.log
+logs/
+state/
+staging/
+objects/
+quarantine/
+backups/
+CrownCloud.xml
+cloudflared.yml
+!ops/windows/*.example
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.crown/

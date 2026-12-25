@@ -1,0 +1,2340 @@
+openapi: 3.1.0
+info:
+  title: CrownCloud API
+  version: 1.0.0-stage3
+  summary: Private self-hosted drive API (Stage 3 Contract)
+  description: |
+    Authoritative REST contract for CrownCloud v1 (`/api/v1`).
+
+    ### Global Security & Transport Rules
+    - **Cookie Authentication**: Full sessions use `__Host-cc` (`Secure; HttpOnly; Path=/; SameSite=Lax`, no `Domain`). Pre-auth multi-step challenges use `__Host-cc_ch` (`Secure; HttpOnly; Path=/api/v1/auth; SameSite=Lax`).
+    - **Exact Origin Check**: Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`), including `POST /auth/login`, MUST carry an `Origin` header matching `CC_UI_ORIGIN` exactly; otherwise the server returns `403` (`origin_forbidden`).
+    - **CSRF Token**: Every authenticated or challenge-scoped state-changing request MUST include `X-CSRF-Token` matching the server-derived session/challenge token kept in browser memory only.
+    - **No Caching**: Every response (`200`, `201`, `202`, `204`, `206`, `4xx`, `5xx`) includes `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, and `X-Request-Id`.
+    - **Error Format**: All error responses use `application/problem+json` (`ProblemDetail`).
+    - **OpenAPI Visibility**: Public Swagger/ReDoc/OpenAPI routes are disabled; OpenAPI schema and local docs are served only to authenticated admins.
+servers:
+  - url: https://api.example.com/api/v1
+    description: Production API origin (replace example.com with controlled domain)
+  - url: /api/v1
+    description: Same-origin local development / disposable test origin
+tags:
+  - name: Auth
+    description: Login, challenge completion, session, CSRF, and re-authentication
+  - name: MFA
+    description: TOTP enrollment, confirmation, disablement, and recovery codes
+  - name: Admin Users
+    description: Admin-only account, grant, and session management
+  - name: Browse
+    description: Scoped roots, folders, files, search, rename, and soft trash
+  - name: Transfer
+    description: Chunked resumable uploads, verification status, range downloads, and safe previews
+  - name: Recovery
+    description: Trash listing, restoration, and admin-only permanent purge
+  - name: Operations
+    description: Dashboard, storage, heartbeat, activity feed, and admin server monitoring
+
+security:
+  - SessionCookie: []
+
+paths:
+  # ==========================================================================
+  # Authentication
+  # ==========================================================================
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: authLogin
+      summary: Authenticate with email and password (JSON only, exact Origin required)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: alice@example.com
+              password: correct-horse-battery-staple
+      responses:
+        '200':
+          description: Authenticated directly or issued a limited challenge for MFA / mandatory password change
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Set-Cookie:
+              description: Sets `__Host-cc` (full session) or `__Host-cc_ch` (challenge)
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthenticatedResponse'
+                  - $ref: '#/components/schemas/ChallengeRequiredResponse'
+              examples:
+                authenticated:
+                  summary: Direct full login (no TOTP, must_change=false)
+                  value:
+                    status: authenticated
+                    csrf_token: "b9f0f4d8e2c1a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2"
+                    user:
+                      id: "550e8400-e29b-41d4-a716-446655440001"
+                      email: "alice@example.com"
+                      role: "user"
+                      capability_mask: "RW"
+                      totp_enabled: false
+                      must_change: false
+                    session:
+                      id: "660e8400-e29b-41d4-a716-446655440002"
+                      idle_expires_at: "2026-12-25T07:45:00.000000Z"
+                      absolute_expires_at: "2026-12-25T19:15:00.000000Z"
+                      reauth_valid_until: "2026-12-25T07:20:00.000000Z"
+                mfaChallenge:
+                  summary: TOTP verification required before session issuance
+                  value:
+                    status: challenge_required
+                    next_step: totp_verify
+                    csrf_token: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+                    expires_at: "2026-12-25T07:20:00.000000Z"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/verify:
+    post:
+      tags: [Auth]
+      operationId: authVerify
+      summary: Complete MFA challenge using a 6-digit TOTP or single-use recovery code
+      security:
+        - ChallengeCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyChallengeRequest'
+            example:
+              code: "482913"
+      responses:
+        '200':
+          description: Verified; returns full session or advances to mandatory password change challenge
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthenticatedResponse'
+                  - $ref: '#/components/schemas/ChallengeRequiredResponse'
+              example:
+                status: challenge_required
+                next_step: password_change
+                csrf_token: "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+                expires_at: "2026-12-25T07:21:00.000000Z"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      operationId: authChangePassword
+      summary: Change password (either completing mandatory challenge or voluntary authenticated update)
+      security:
+        - SessionCookie: []
+        - ChallengeCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+            example:
+              current_password: "old-temp-password-123"
+              new_password: "new-unique-passphrase-three-words-99"
+      responses:
+        '200':
+          description: Password updated, prior sessions revoked, and fresh session minted
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthenticatedResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: authLogout
+      summary: Revoke current session and clear session cookie
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '204':
+          description: Session revoked
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/reauth:
+    post:
+      tags: [Auth]
+      operationId: authReauth
+      summary: Freshly verify credentials to refresh reauth window and rotate session token
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReauthRequest'
+            example:
+              password: "new-unique-passphrase-three-words-99"
+              totp_code: "739201"
+      responses:
+        '200':
+          description: Fresh authentication recorded and session rotated
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthenticatedResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: authMe
+      summary: Return current authenticated principal and session metadata
+      responses:
+        '200':
+          description: Current user and session summary
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMeResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/csrf:
+    get:
+      tags: [Auth]
+      operationId: authCsrf
+      summary: Retrieve session-bound CSRF token into browser memory after page reload
+      responses:
+        '200':
+          description: Session-bound CSRF token
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsrfResponse'
+              example:
+                csrf_token: "b9f0f4d8e2c1a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ==========================================================================
+  # MFA
+  # ==========================================================================
+  /auth/totp/enroll:
+    post:
+      tags: [MFA]
+      operationId: totpEnroll
+      summary: Begin TOTP enrollment or replacement (requires fresh authentication)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '201':
+          description: Pending TOTP factor created; client renders QR locally from otpauth_uri
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpEnrollResponse'
+              example:
+                factor_id: "770e8400-e29b-41d4-a716-446655440010"
+                otpauth_uri: "otpauth://totp/CrownCloud:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=CrownCloud&algorithm=SHA1&digits=6&period=30"
+                secret_base32: "JBSWY3DPEHPK3PXP"
+                digits: 6
+                period_seconds: 30
+                algorithm: SHA1
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/totp/confirm:
+    post:
+      tags: [MFA]
+      operationId: totpConfirm
+      summary: Confirm pending TOTP factor with live code and issue recovery codes once
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpConfirmRequest'
+            example:
+              factor_id: "770e8400-e29b-41d4-a716-446655440010"
+              code: "518294"
+      responses:
+        '200':
+          description: Factor activated; recovery codes returned once
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpConfirmResponse'
+              example:
+                totp_enabled: true
+                recovery_codes:
+                  - "A1B2-C3D4-E5F6-G7H8"
+                  - "J9K2-M3N4-P5Q6-R7S8"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/totp/disable:
+    post:
+      tags: [MFA]
+      operationId: totpDisable
+      summary: Disable active TOTP factor and revoke recovery codes (requires fresh auth)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '204':
+          description: TOTP disabled and recovery codes revoked
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/recovery-codes/rotate:
+    post:
+      tags: [MFA]
+      operationId: recoveryCodesRotate
+      summary: Revoke existing recovery codes and issue a fresh batch once (requires fresh auth)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '200':
+          description: Fresh single-use recovery codes (shown once)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryCodesResponse'
+              example:
+                recovery_codes:
+                  - "T1V2-W3X4-Y5Z6-2345"
+                  - "6789-ABCD-EFGH-JKLM"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ==========================================================================
+  # Admin User Management
+  # ==========================================================================
+  /users:
+    get:
+      tags: [Admin Users]
+      operationId: listUsers
+      summary: List accounts (admin only)
+      parameters:
+        - name: include_deleted
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated list of users
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    post:
+      tags: [Admin Users]
+      operationId: createUser
+      summary: Create account with mandatory password change at first login (admin only)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+            example:
+              email: "bob@example.com"
+              temporary_password: "temp-initial-passphrase-8291"
+              role: "user"
+              capability_mask: "W"
+              quota_bytes: 5368709120
+      responses:
+        '201':
+          description: Account created with zero folder grants until explicitly assigned
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserRecord'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [Admin Users]
+      operationId: updateUser
+      summary: Update role, capability mask, active flag, or quota (admin only; last-admin protected)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+            example:
+              capability_mask: "RW"
+              active: true
+              quota_bytes: 10737418240
+      responses:
+        '200':
+          description: Account updated (sessions revoked on role, capability, or active changes)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserRecord'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    delete:
+      tags: [Admin Users]
+      operationId: deleteUser
+      summary: Retire account, revoke access & remove grants while preserving files and audit references (admin + fresh auth)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '204':
+          description: User soft-retired; objects and audit rows retained
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /users/{id}/reset-password:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Admin Users]
+      operationId: resetUserPassword
+      summary: Set temporary password requiring change after any existing MFA and revoke sessions (admin + fresh auth)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+            example:
+              temporary_password: "reset-passphrase-one-time-4410"
+      responses:
+        '204':
+          description: Password reset and all existing sessions/challenges revoked
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /users/{id}/grants:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [Admin Users]
+      operationId: getUserGrants
+      summary: Get explicit grants and computed effective permissions for a user (admin only)
+      responses:
+        '200':
+          description: Explicit grant rows and computed effective permissions
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserGrantsResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    put:
+      tags: [Admin Users]
+      operationId: putUserGrants
+      summary: Atomically replace a user's folder grants and revoke active sessions (admin + fresh auth)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutUserGrantsRequest'
+            example:
+              grants:
+                - folder_id: "880e8400-e29b-41d4-a716-446655440001"
+                  mask: "RW"
+                  entry_type: "personal"
+                - folder_id: "880e8400-e29b-41d4-a716-446655440002"
+                  mask: "NONE"
+                  entry_type: "override"
+                - folder_id: "880e8400-e29b-41d4-a716-446655440003"
+                  mask: "R"
+                  entry_type: "shared"
+      responses:
+        '200':
+          description: Grants saved and effective access recomputed
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserGrantsResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /users/{id}/sessions:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [Admin Users]
+      operationId: listUserSessions
+      summary: List active session metadata for a user (admin only; additive Stage 3 UI support)
+      responses:
+        '200':
+          description: Active sessions (no token digests)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionListResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    delete:
+      tags: [Admin Users]
+      operationId: revokeUserSessions
+      summary: Revoke all active sessions and challenges for a user (admin + fresh auth)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '204':
+          description: All sessions and challenges revoked
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ==========================================================================
+  # Browse & Metadata Mutations
+  # ==========================================================================
+  /roots:
+    get:
+      tags: [Browse]
+      operationId: listRoots
+      summary: List authorized personal and shared root folders (hiding trashed ancestors)
+      responses:
+        '200':
+          description: Personal (My Files) and Shared Folder entry points
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RootsResponse'
+              example:
+                personal:
+                  - id: "880e8400-e29b-41d4-a716-446655440001"
+                    name: "Alice"
+                    entry_type: "personal"
+                    effective_mask: "RW"
+                shared:
+                  - id: "880e8400-e29b-41d4-a716-446655440009"
+                    name: "Client Drop"
+                    entry_type: "shared"
+                    effective_mask: "W"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /nodes:
+    get:
+      tags: [Browse]
+      operationId: listNodes
+      summary: List folder children or search authorized active nodes (authorization applied before pagination)
+      parameters:
+        - name: parent
+          in: query
+          description: Parent folder UUID (required unless performing authorized search `q`)
+          schema: { type: string, format: uuid }
+        - name: q
+          in: query
+          description: Substring search within authorized readable subtrees
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: sort
+          in: query
+          description: Allowlisted sort order
+          schema:
+            type: string
+            enum: [name_asc, name_desc, modified_desc, modified_asc, size_desc, size_asc]
+            default: name_asc
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Authorized active children or search hits with trimmed breadcrumbs
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeListResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /nodes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [Browse]
+      operationId: getNode
+      summary: Get authorized active node metadata and trimmed breadcrumbs (404 if hidden or W-only)
+      responses:
+        '200':
+          description: Node details with ETag revision
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            ETag: { $ref: '#/components/headers/NodeETag' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetailResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    patch:
+      tags: [Browse]
+      operationId: renameNode
+      summary: Rename node metadata (requires RW, If-Match revision, and non-protected subtree)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IfMatchHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameNodeRequest'
+            example:
+              name: "Q4-Report-Final.pdf"
+      responses:
+        '200':
+          description: Node renamed and revision incremented
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            ETag: { $ref: '#/components/headers/NodeETag' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSummary'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    delete:
+      tags: [Browse]
+      operationId: trashNode
+      summary: Soft-delete node/subtree to Trash while retaining bytes and nested grants
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '204':
+          description: Node marked trashed
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /recent:
+    get:
+      tags: [Browse]
+      operationId: listRecentFiles
+      summary: List recently modified readable active files (denied for W-only users)
+      parameters:
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Authorized recent files ordered by modified_at DESC
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecentListResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /folders:
+    post:
+      tags: [Browse]
+      operationId: createFolder
+      summary: Create folder inside authorized W or RW parent (blind W-only injects random suffix and never returns 409)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFolderRequest'
+            example:
+              parent_id: "880e8400-e29b-41d4-a716-446655440009"
+              name: "Invoices"
+      responses:
+        '201':
+          description: Folder created (returns opaque handle with suffixed name for W-only callers)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateFolderResponse'
+              examples:
+                rwFolder:
+                  summary: Standard RW creation
+                  value:
+                    id: "990e8400-e29b-41d4-a716-446655440020"
+                    parent_id: "880e8400-e29b-41d4-a716-446655440001"
+                    kind: "folder"
+                    name: "Invoices"
+                    blind_submission: false
+                    revision: 1
+                    created_at: "2026-12-25T07:25:00.000000Z"
+                blindFolder:
+                  summary: Blind W-only creation (random suffix, no revision/counts)
+                  value:
+                    id: "990e8400-e29b-41d4-a716-446655440021"
+                    parent_id: "880e8400-e29b-41d4-a716-446655440009"
+                    kind: "folder"
+                    name: "Invoices-a3f91b2c"
+                    blind_submission: true
+                    revision: null
+                    created_at: "2026-12-25T07:25:00.000000Z"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ==========================================================================
+  # Transfers (Uploads, Downloads, Previews)
+  # ==========================================================================
+  /uploads:
+    post:
+      tags: [Transfer]
+      operationId: createUpload
+      summary: Reserve invisible pending file node and staging slot (supports 0-byte files)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUploadRequest'
+            example:
+              parent_id: "880e8400-e29b-41d4-a716-446655440001"
+              name: "backup-notes.pdf"
+              declared_size: 16777216
+              client_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              declared_mime: "application/pdf"
+      responses:
+        '201':
+          description: Upload reservation created (or idempotent existing reservation returned)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadStatusResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '507': { $ref: '#/components/responses/InsufficientStorage' }
+
+  /uploads/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [Transfer]
+      operationId: getUploadStatus
+      summary: Query upload progress, durable offset, or finalization/scan status (owner or admin)
+      responses:
+        '200':
+          description: Upload status resource
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadStatusResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    delete:
+      tags: [Transfer]
+      operationId: cancelUpload
+      summary: Cancel in-flight upload, remove staging file, and release pending name reservation
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '204':
+          description: Upload cancelled and name reservation released
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /uploads/{id}/parts/{offset}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - name: offset
+        in: path
+        required: true
+        description: Exact byte offset (must equal durable_offset, or match an already-committed part for idempotent retry)
+        schema:
+          type: integer
+          minimum: 0
+    put:
+      tags: [Transfer]
+      operationId: uploadPart
+      summary: Stream raw sequential chunk (default 8 MiB), verify SHA-256, fsync, and commit durable offset
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - name: X-Part-SHA256
+          in: header
+          required: true
+          description: Lowercase hex SHA-256 digest of this exact raw chunk
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Part verified, fsynced, and offset persisted
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadPartAckResponse'
+              example:
+                upload_id: "aa0e8400-e29b-41d4-a716-446655440030"
+                durable_offset: 8388608
+                declared_size: 16777216
+                duplicate_ack: false
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '507': { $ref: '#/components/responses/InsufficientStorage' }
+
+  /uploads/{id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Transfer]
+      operationId: completeUpload
+      summary: Queue asynchronous full-file SHA-256 verification, offline malware scan, and atomic publish
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '202':
+          description: Finalization job accepted; poll status_url (`GET /uploads/{id}`)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Location:
+              description: Relative status resource path
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadAcceptedResponse'
+              example:
+                upload_id: "aa0e8400-e29b-41d4-a716-446655440030"
+                job_run_id: "bb0e8400-e29b-41d4-a716-446655440040"
+                status: "completing"
+                status_url: "/api/v1/uploads/aa0e8400-e29b-41d4-a716-446655440030"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /files/{id}/content:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - $ref: '#/components/parameters/RangeHeader'
+    get:
+      tags: [Transfer]
+      operationId: downloadFileContent
+      summary: Stream authorized file bytes with single byte-range support and periodic permission rechecks
+      responses:
+        '200':
+          description: Full file stream
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+            Accept-Ranges: { schema: { type: string, const: bytes } }
+            Content-Disposition: { schema: { type: string } }
+            ETag: { schema: { type: string } }
+            Content-Length: { schema: { type: integer, minimum: 0 } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '206':
+          description: Single byte-range partial content
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+            Accept-Ranges: { schema: { type: string, const: bytes } }
+            Content-Range: { schema: { type: string } }
+            Content-Disposition: { schema: { type: string } }
+            ETag: { schema: { type: string } }
+            Content-Length: { schema: { type: integer, minimum: 1 } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '416': { $ref: '#/components/responses/RangeNotSatisfiable' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    head:
+      tags: [Transfer]
+      operationId: headFileContent
+      summary: Inspect authorized file download headers without body
+      responses:
+        '200':
+          description: File content headers
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+            Accept-Ranges: { schema: { type: string, const: bytes } }
+            ETag: { schema: { type: string } }
+            Content-Length: { schema: { type: integer, minimum: 0 } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /files/{id}/preview:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - $ref: '#/components/parameters/RangeHeader'
+    get:
+      tags: [Transfer]
+      operationId: previewFile
+      summary: Safe bounded inline preview for allowlisted media/PDF; forces attachment for HTML, SVG, unknown, or mismatched MIME
+      responses:
+        '200':
+          description: Safe preview bytes (or forced attachment if unsafe)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+            Content-Security-Policy: { schema: { type: string } }
+            Content-Disposition: { schema: { type: string } }
+            ETag: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '206':
+          description: Range preview for credentialed audio/video playback
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+            Content-Range: { schema: { type: string } }
+            ETag: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '416': { $ref: '#/components/responses/RangeNotSatisfiable' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+    head:
+      tags: [Transfer]
+      operationId: headFilePreview
+      summary: Inspect safe preview headers without body
+      responses:
+        '200':
+          description: Preview headers
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            X-Content-Type-Options: { $ref: '#/components/headers/NoSniff' }
+            Content-Disposition: { schema: { type: string } }
+            ETag: { schema: { type: string } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ==========================================================================
+  # Trash & Recovery
+  # ==========================================================================
+  /trash:
+    get:
+      tags: [Recovery]
+      operationId: listTrash
+      summary: List trashed subtree roots authorized for caller (admin sees all + preserved nested grants; R/W-only receive 403)
+      parameters:
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Authorized trashed subtree roots
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashListResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /trash/{id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [Recovery]
+      operationId: restoreTrashItem
+      summary: Restore trashed node after verifying destination grants, active ancestors, and sibling collisions
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreTrashRequest'
+            example:
+              new_name: "Budget-2026-Restored.xlsx"
+      responses:
+        '200':
+          description: Node restored to active state
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSummary'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /trash/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    delete:
+      tags: [Recovery]
+      operationId: purgeTrashItem
+      summary: Permanently purge trashed subtree (admin + fresh auth + explicit confirmation; blocked during backup pin)
+      parameters:
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurgeConfirmRequest'
+            example:
+              confirm_name: "OldArchive"
+      responses:
+        '202':
+          description: Journaled purge job queued
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurgeAcceptedResponse'
+              example:
+                job_run_id: "cc0e8400-e29b-41d4-a716-446655440050"
+                node_id: "990e8400-e29b-41d4-a716-446655440020"
+                status: "queued"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ==========================================================================
+  # Operations & Monitoring
+  # ==========================================================================
+  /dashboard:
+    get:
+      tags: [Operations]
+      operationId: getDashboard
+      summary: Scoped dashboard summary (no fabricated metrics; physical stats admin-only)
+      responses:
+        '200':
+          description: Role-scoped dashboard summary
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /storage:
+    get:
+      tags: [Operations]
+      operationId: getStorageSummary
+      summary: Physical volume metrics (admin only) and scoped logical usage / personal quota
+      responses:
+        '200':
+          description: Storage summary
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /heartbeat:
+    get:
+      tags: [Operations]
+      operationId: getHeartbeat
+      summary: Authenticated connectivity & storage liveness check (MUST NOT extend session idle expiry)
+      responses:
+        '200':
+          description: API and storage healthy
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeartbeatResponse'
+              example:
+                status: "connected"
+                server_time: "2026-12-25T07:30:00.000000Z"
+                state_db: "ok"
+                objects_volume: "ok"
+                idle_expires_at: "2026-12-25T07:45:00.000000Z"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /activity:
+    get:
+      tags: [Operations]
+      operationId: listActivity
+      summary: Scoped activity feed (admin sees all events; regular users see sanitized self-scoped events)
+      parameters:
+        - name: action
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: actor_id
+          in: query
+          description: Admin-only filter by actor UUID
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated audit events
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityListResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/device:
+    get:
+      tags: [Operations]
+      operationId: getAdminDevice
+      summary: Host telemetry, OS/CPU/RAM/NIC counters vs app transfer bytes, service & tunnel readiness (admin only)
+      responses:
+        '200':
+          description: Real host device telemetry (unavailable sensors reported as null, never fabricated)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDeviceResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/backups:
+    get:
+      tags: [Operations]
+      operationId: listAdminBackups
+      summary: List verified/failed backup runs and current backup age (admin only)
+      parameters:
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Backup run history and age summary
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBackupsResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /admin/jobs:
+    get:
+      tags: [Operations]
+      operationId: listAdminJobs
+      summary: List durable background jobs and any needs_review reconciliation operations (admin only)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [queued, running, succeeded, failed, needs_review, cancelled]
+        - $ref: '#/components/parameters/CursorParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Job and reconciliation summary
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminJobsResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+# ============================================================================
+# Reusable Components
+# ============================================================================
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-cc
+      description: Opaque 256-bit full session cookie (`Secure; HttpOnly; Path=/; SameSite=Lax`, no `Domain`)
+    ChallengeCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-cc_ch
+      description: Short-lived pre-auth challenge cookie (`Secure; HttpOnly; Path=/api/v1/auth; SameSite=Lax`)
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CsrfTokenHeader:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Session-bound or challenge-bound CSRF token kept in browser memory
+      schema: { type: string, minLength: 32, maxLength: 128 }
+    IfMatchHeader:
+      name: If-Match
+      in: header
+      required: true
+      description: Optimistic concurrency revision ETag (e.g. `"rev-1"`)
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated idempotency key unique per owner upload initiation
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    RangeHeader:
+      name: Range
+      in: header
+      required: false
+      description: Single byte range only (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`)
+      schema: { type: string, pattern: '^bytes=(\d+-\d*|\-\d+)$' }
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      schema: { type: string, maxLength: 256 }
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+
+  headers:
+    CacheControlNoStore:
+      description: Prevents browser and CDN edge caching of private responses
+      schema: { type: string, const: "private, no-store" }
+    NoSniff:
+      description: Prevents MIME type sniffing
+      schema: { type: string, const: "nosniff" }
+    RequestId:
+      description: Correlation UUIDv4 for server logs and ProblemDetail
+      schema: { type: string, format: uuid }
+    NodeETag:
+      description: Node revision ETag for optimistic concurrency (`If-Match`)
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Authentication required, invalid credentials, or session expired/revoked
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:invalid_credentials"
+            title: "Unauthorized"
+            status: 401
+            code: "invalid_credentials"
+            detail: "Invalid email or password."
+            request_id: "11111111-2222-4333-8444-555555555555"
+
+    Forbidden:
+      description: Origin mismatch, CSRF failure, insufficient role/permission, protected subtree, or fresh-auth required
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          examples:
+            csrfFailed:
+              value:
+                type: "urn:crowncloud:error:csrf_failed"
+                title: "Forbidden"
+                status: 403
+                code: "csrf_failed"
+                detail: "Missing or invalid CSRF token."
+                request_id: "11111111-2222-4333-8444-555555555556"
+            reauthRequired:
+              value:
+                type: "urn:crowncloud:error:reauth_required"
+                title: "Forbidden"
+                status: 403
+                code: "reauth_required"
+                detail: "Fresh authentication is required for this action."
+                request_id: "11111111-2222-4333-8444-555555555557"
+            protectedSubtree:
+              value:
+                type: "urn:crowncloud:error:protected_subtree"
+                title: "Forbidden"
+                status: 403
+                code: "protected_subtree"
+                detail: "This folder cannot be modified because it is protected or contains protected items."
+                request_id: "11111111-2222-4333-8444-555555555558"
+
+    NotFound:
+      description: Resource does not exist or caller lacks visibility (indistinguishable 404)
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:not_found"
+            title: "Not Found"
+            status: 404
+            code: "not_found"
+            detail: "Resource not found."
+            request_id: "11111111-2222-4333-8444-555555555559"
+
+    Conflict:
+      description: Name collision, invalid state transition, last-admin protection, or backup purge block
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          examples:
+            nameConflict:
+              value:
+                type: "urn:crowncloud:error:name_conflict"
+                title: "Conflict"
+                status: 409
+                code: "name_conflict"
+                detail: "An item with that name already exists in the destination folder."
+                request_id: "11111111-2222-4333-8444-555555555560"
+            lastAdmin:
+              value:
+                type: "urn:crowncloud:error:last_active_admin"
+                title: "Conflict"
+                status: 409
+                code: "last_active_admin"
+                detail: "Cannot disable, demote, or delete the last active administrator."
+                request_id: "11111111-2222-4333-8444-555555555561"
+            offsetMismatch:
+              value:
+                type: "urn:crowncloud:error:offset_mismatch"
+                title: "Conflict"
+                status: 409
+                code: "offset_mismatch"
+                detail: "Chunk offset does not match durable offset."
+                request_id: "11111111-2222-4333-8444-555555555562"
+
+    PreconditionFailed:
+      description: Optimistic concurrency `If-Match` revision mismatch
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:revision_mismatch"
+            title: "Precondition Failed"
+            status: 412
+            code: "revision_mismatch"
+            detail: "The item was modified by another request. Refresh and retry."
+            request_id: "11111111-2222-4333-8444-555555555563"
+
+    PayloadTooLarge:
+      description: Declared file size exceeds `CC_MAX_FILE_BYTES` or part exceeds `chunk_size` / proxy limit
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:payload_too_large"
+            title: "Payload Too Large"
+            status: 413
+            code: "payload_too_large"
+            detail: "Upload exceeds the configured maximum size."
+            request_id: "11111111-2222-4333-8444-555555555564"
+
+    RangeNotSatisfiable:
+      description: Invalid, out-of-bounds, or multi-range `Range` header
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Content-Range:
+          description: Total byte length (`bytes */<size>`)
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:range_not_satisfiable"
+            title: "Range Not Satisfiable"
+            status: 416
+            code: "range_not_satisfiable"
+            detail: "Requested byte range cannot be satisfied."
+            request_id: "11111111-2222-4333-8444-555555555565"
+
+    UnprocessableEntity:
+      description: Strict schema validation, Windows filename violation, compromised password, or part SHA-256 mismatch
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:validation_error"
+            title: "Unprocessable Entity"
+            status: 422
+            code: "validation_error"
+            detail: "One or more fields failed validation."
+            request_id: "11111111-2222-4333-8444-555555555566"
+            errors:
+              - field: "name"
+                code: "invalid_windows_name"
+                message: "Name cannot be a reserved Windows device name or end with a dot or space."
+
+    TooManyRequests:
+      description: Rate limit exceeded (login, MFA, reauth, or concurrent upload cap)
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+        Retry-After:
+          description: Seconds until next attempt is permitted
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:rate_limited"
+            title: "Too Many Requests"
+            status: 429
+            code: "rate_limited"
+            detail: "Too many attempts. Retry after the indicated delay."
+            request_id: "11111111-2222-4333-8444-555555555567"
+
+    ServiceUnavailable:
+      description: State database unavailable (`service_unavailable`) or objects volume offline (`storage_unavailable`)
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          examples:
+            storageUnavailable:
+              value:
+                type: "urn:crowncloud:error:storage_unavailable"
+                title: "Service Unavailable"
+                status: 503
+                code: "storage_unavailable"
+                detail: "Storage volume is currently unavailable."
+                request_id: "11111111-2222-4333-8444-555555555568"
+            stateUnavailable:
+              value:
+                type: "urn:crowncloud:error:service_unavailable"
+                title: "Service Unavailable"
+                status: 503
+                code: "service_unavailable"
+                detail: "Service is temporarily unavailable."
+                request_id: "11111111-2222-4333-8444-555555555569"
+
+    InsufficientStorage:
+      description: User quota exceeded or physical free-space floor (`CC_MIN_FREE_BYTES`) reached
+      headers:
+        Cache-Control: { $ref: '#/components/headers/CacheControlNoStore' }
+        X-Request-Id: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+          example:
+            type: "urn:crowncloud:error:insufficient_storage"
+            title: "Insufficient Storage"
+            status: 507
+            code: "insufficient_storage"
+            detail: "Insufficient available storage capacity for this upload."
+            request_id: "11111111-2222-4333-8444-555555555570"
+
+  schemas:
+    CapabilityMask:
+      type: string
+      enum: [NONE, R, W, RW]
+
+    UserRole:
+      type: string
+      enum: [admin, user]
+
+    FieldError:
+      type: object
+      additionalProperties: false
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string }
+
+    ProblemDetail:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, code, detail, request_id]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        code: { type: string }
+        detail: { type: string }
+        request_id: { type: string, format: uuid }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        password: { type: string, minLength: 1, maxLength: 1024 }
+
+    VerifyChallengeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: 6-digit TOTP or single-use recovery code (`XXXX-XXXX-XXXX-XXXX`)
+          minLength: 6
+          maxLength: 32
+
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [new_password]
+      properties:
+        current_password:
+          type: ["string", "null"]
+          description: Required for voluntary password changes on an existing full session; omitted for challenge-based changes
+          minLength: 1
+          maxLength: 1024
+        new_password: { type: string, minLength: 12, maxLength: 1024 }
+
+    ReauthRequest:
+      type: object
+      additionalProperties: false
+      required: [password]
+      properties:
+        password: { type: string, minLength: 1, maxLength: 1024 }
+        totp_code:
+          type: ["string", "null"]
+          minLength: 6
+          maxLength: 32
+
+    UserProfile:
+      type: object
+      additionalProperties: false
+      required: [id, email, role, capability_mask, totp_enabled, must_change]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/UserRole' }
+        capability_mask: { $ref: '#/components/schemas/CapabilityMask' }
+        totp_enabled: { type: boolean }
+        must_change: { type: boolean }
+
+    SessionSummary:
+      type: object
+      additionalProperties: false
+      required: [id, idle_expires_at, absolute_expires_at, reauth_valid_until]
+      properties:
+        id: { type: string, format: uuid }
+        idle_expires_at: { type: string, format: date-time }
+        absolute_expires_at: { type: string, format: date-time }
+        reauth_valid_until: { type: string, format: date-time }
+
+    AuthenticatedResponse:
+      type: object
+      additionalProperties: false
+      required: [status, csrf_token, user, session]
+      properties:
+        status: { type: string, const: authenticated }
+        csrf_token: { type: string, minLength: 32 }
+        user: { $ref: '#/components/schemas/UserProfile' }
+        session: { $ref: '#/components/schemas/SessionSummary' }
+
+    ChallengeRequiredResponse:
+      type: object
+      additionalProperties: false
+      required: [status, next_step, csrf_token, expires_at]
+      properties:
+        status: { type: string, const: challenge_required }
+        next_step: { type: string, enum: [totp_verify, password_change] }
+        csrf_token: { type: string, minLength: 32 }
+        expires_at: { type: string, format: date-time }
+
+    AuthMeResponse:
+      type: object
+      additionalProperties: false
+      required: [user, session]
+      properties:
+        user: { $ref: '#/components/schemas/UserProfile' }
+        session: { $ref: '#/components/schemas/SessionSummary' }
+
+    CsrfResponse:
+      type: object
+      additionalProperties: false
+      required: [csrf_token]
+      properties:
+        csrf_token: { type: string, minLength: 32 }
+
+    TotpEnrollResponse:
+      type: object
+      additionalProperties: false
+      required: [factor_id, otpauth_uri, secret_base32, digits, period_seconds, algorithm]
+      properties:
+        factor_id: { type: string, format: uuid }
+        otpauth_uri: { type: string }
+        secret_base32: { type: string }
+        digits: { type: integer, const: 6 }
+        period_seconds: { type: integer, const: 30 }
+        algorithm: { type: string, const: SHA1 }
+
+    TotpConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [factor_id, code]
+      properties:
+        factor_id: { type: string, format: uuid }
+        code: { type: string, pattern: '^\d{6}$' }
+
+    TotpConfirmResponse:
+      type: object
+      additionalProperties: false
+      required: [totp_enabled, recovery_codes]
+      properties:
+        totp_enabled: { type: boolean, const: true }
+        recovery_codes:
+          type: array
+          items: { type: string }
+
+    RecoveryCodesResponse:
+      type: object
+      additionalProperties: false
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+
+    AdminUserRecord:
+      type: object
+      additionalProperties: false
+      required: [id, email, role, capability_mask, quota_bytes, active, must_change, totp_enabled, created_at, deleted_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/UserRole' }
+        capability_mask: { $ref: '#/components/schemas/CapabilityMask' }
+        quota_bytes: { type: ["integer", "null"], minimum: 0 }
+        active: { type: boolean }
+        must_change: { type: boolean }
+        totp_enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        deleted_at: { type: ["string", "null"], format: date-time }
+
+    UserListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminUserRecord' }
+        next_cursor: { type: ["string", "null"] }
+
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [email, temporary_password, role, capability_mask]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        temporary_password: { type: string, minLength: 12, maxLength: 1024 }
+        role: { $ref: '#/components/schemas/UserRole' }
+        capability_mask: { type: string, enum: [R, W, RW] }
+        quota_bytes: { type: ["integer", "null"], minimum: 0 }
+
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        role: { $ref: '#/components/schemas/UserRole' }
+        capability_mask: { $ref: '#/components/schemas/CapabilityMask' }
+        active: { type: boolean }
+        quota_bytes: { type: ["integer", "null"], minimum: 0 }
+
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [temporary_password]
+      properties:
+        temporary_password: { type: string, minLength: 12, maxLength: 1024 }
+
+    GrantInput:
+      type: object
+      additionalProperties: false
+      required: [folder_id, mask, entry_type]
+      properties:
+        folder_id: { type: string, format: uuid }
+        mask: { $ref: '#/components/schemas/CapabilityMask' }
+        entry_type: { type: string, enum: [personal, shared, override] }
+
+    GrantView:
+      type: object
+      additionalProperties: false
+      required: [folder_id, folder_name, folder_path_for_admin, explicit_mask, effective_mask, entry_type, changed_at]
+      properties:
+        folder_id: { type: string, format: uuid }
+        folder_name: { type: string }
+        folder_path_for_admin: { type: string }
+        explicit_mask: { $ref: '#/components/schemas/CapabilityMask' }
+        effective_mask: { $ref: '#/components/schemas/CapabilityMask' }
+        entry_type: { type: string, enum: [personal, shared, override] }
+        changed_at: { type: string, format: date-time }
+
+    UserGrantsResponse:
+      type: object
+      additionalProperties: false
+      required: [user_id, capability_mask, grants]
+      properties:
+        user_id: { type: string, format: uuid }
+        capability_mask: { $ref: '#/components/schemas/CapabilityMask' }
+        grants:
+          type: array
+          items: { $ref: '#/components/schemas/GrantView' }
+
+    PutUserGrantsRequest:
+      type: object
+      additionalProperties: false
+      required: [grants]
+      properties:
+        grants:
+          type: array
+          items: { $ref: '#/components/schemas/GrantInput' }
+
+    AdminSessionItem:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, last_interaction_at, idle_expires_at, absolute_expires_at, created_ip]
+      properties:
+        id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        last_interaction_at: { type: string, format: date-time }
+        idle_expires_at: { type: string, format: date-time }
+        absolute_expires_at: { type: string, format: date-time }
+        created_ip: { type: ["string", "null"] }
+
+    SessionListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminSessionItem' }
+
+    RootEntry:
+      type: object
+      additionalProperties: false
+      required: [id, name, entry_type, effective_mask]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        entry_type: { type: string, enum: [personal, shared] }
+        effective_mask: { type: string, enum: [R, W, RW] }
+
+    RootsResponse:
+      type: object
+      additionalProperties: false
+      required: [personal, shared]
+      properties:
+        personal:
+          type: array
+          items: { $ref: '#/components/schemas/RootEntry' }
+        shared:
+          type: array
+          items: { $ref: '#/components/schemas/RootEntry' }
+
+    BreadcrumbItem:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    NodeSummary:
+      type: object
+      additionalProperties: false
+      required: [id, parent_id, kind, name, revision, effective_mask, byte_count, detected_mime, created_at, modified_at]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: ["string", "null"], format: uuid }
+        kind: { type: string, enum: [folder, file] }
+        name: { type: string }
+        revision: { type: integer, minimum: 1 }
+        effective_mask: { type: string, enum: [R, RW] }
+        byte_count: { type: ["integer", "null"], minimum: 0 }
+        detected_mime: { type: ["string", "null"] }
+        sha256: { type: ["string", "null"] }
+        created_at: { type: string, format: date-time }
+        modified_at: { type: string, format: date-time }
+
+    NodeDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [node, breadcrumbs]
+      properties:
+        node: { $ref: '#/components/schemas/NodeSummary' }
+        breadcrumbs:
+          type: array
+          items: { $ref: '#/components/schemas/BreadcrumbItem' }
+
+    NodeListResponse:
+      type: object
+      additionalProperties: false
+      required: [breadcrumbs, items, next_cursor]
+      properties:
+        breadcrumbs:
+          type: array
+          items: { $ref: '#/components/schemas/BreadcrumbItem' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/NodeSummary' }
+        next_cursor: { type: ["string", "null"] }
+
+    RecentListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/NodeSummary' }
+        next_cursor: { type: ["string", "null"] }
+
+    CreateFolderRequest:
+      type: object
+      additionalProperties: false
+      required: [parent_id, name]
+      properties:
+        parent_id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 255 }
+
+    CreateFolderResponse:
+      type: object
+      additionalProperties: false
+      required: [id, parent_id, kind, name, blind_submission, revision, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: string, format: uuid }
+        kind: { type: string, const: folder }
+        name: { type: string }
+        blind_submission: { type: boolean }
+        revision: { type: ["integer", "null"], minimum: 1 }
+        created_at: { type: string, format: date-time }
+
+    RenameNodeRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
+
+    CreateUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [parent_id, name, declared_size]
+      properties:
+        parent_id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 255 }
+        declared_size: { type: integer, minimum: 0 }
+        client_sha256:
+          type: ["string", "null"]
+          pattern: '^[0-9a-f]{64}$'
+        declared_mime: { type: ["string", "null"], maxLength: 128 }
+
+    UploadStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [id, parent_id, node_id, reserved_name, blind_submission, declared_size, chunk_size, durable_offset, status, failure_code, expires_at, completed_at]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: string, format: uuid }
+        node_id: { type: ["string", "null"], format: uuid }
+        reserved_name: { type: string }
+        blind_submission: { type: boolean }
+        declared_size: { type: integer, minimum: 0 }
+        chunk_size: { type: integer, minimum: 1 }
+        durable_offset: { type: integer, minimum: 0 }
+        status:
+          type: string
+          enum: [initiated, uploading, completing, scanning, publishing, completed, failed, quarantined, cancelled, expired, needs_review]
+        failure_code: { type: ["string", "null"] }
+        expires_at: { type: string, format: date-time }
+        completed_at: { type: ["string", "null"], format: date-time }
+
+    UploadPartAckResponse:
+      type: object
+      additionalProperties: false
+      required: [upload_id, durable_offset, declared_size, duplicate_ack]
+      properties:
+        upload_id: { type: string, format: uuid }
+        durable_offset: { type: integer, minimum: 0 }
+        declared_size: { type: integer, minimum: 0 }
+        duplicate_ack: { type: boolean }
+
+    UploadAcceptedResponse:
+      type: object
+      additionalProperties: false
+      required: [upload_id, job_run_id, status, status_url]
+      properties:
+        upload_id: { type: string, format: uuid }
+        job_run_id: { type: string, format: uuid }
+        status: { type: string, enum: [completing, scanning, publishing] }
+        status_url: { type: string }
+
+    TrashItem:
+      type: object
+      additionalProperties: false
+      required: [id, parent_id, kind, name, byte_count, trashed_at, trashed_by_id, nested_grants_count]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: string, format: uuid }
+        kind: { type: string, enum: [folder, file] }
+        name: { type: string }
+        byte_count: { type: ["integer", "null"], minimum: 0 }
+        trashed_at: { type: string, format: date-time }
+        trashed_by_id: { type: string, format: uuid }
+        nested_grants_count:
+          type: ["integer", "null"]
+          description: Populated for admin review only; null for regular users
+
+    TrashListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TrashItem' }
+        next_cursor: { type: ["string", "null"] }
+
+    RestoreTrashRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        new_name: { type: ["string", "null"], minLength: 1, maxLength: 255 }
+
+    PurgeConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [confirm_name]
+      properties:
+        confirm_name: { type: string, minLength: 1, maxLength: 255 }
+
+    PurgeAcceptedResponse:
+      type: object
+      additionalProperties: false
+      required: [job_run_id, node_id, status]
+      properties:
+        job_run_id: { type: string, format: uuid }
+        node_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running] }
+
+    PhysicalVolumeMetrics:
+      type: object
+      additionalProperties: false
+      required: [total_bytes, used_bytes, free_bytes, used_percent, min_free_reserve_bytes]
+      properties:
+        total_bytes: { type: integer, minimum: 0 }
+        used_bytes: { type: integer, minimum: 0 }
+        free_bytes: { type: integer, minimum: 0 }
+        used_percent: { type: number, minimum: 0, maximum: 100 }
+        min_free_reserve_bytes: { type: integer, minimum: 0 }
+
+    StorageResponse:
+      type: object
+      additionalProperties: false
+      required: [physical, logical_used_bytes, pending_reserved_bytes, quota_bytes, accessible_file_count, accessible_folder_count]
+      properties:
+        physical:
+          oneOf:
+            - $ref: '#/components/schemas/PhysicalVolumeMetrics'
+            - type: "null"
+        logical_used_bytes: { type: integer, minimum: 0 }
+        pending_reserved_bytes: { type: integer, minimum: 0 }
+        quota_bytes: { type: ["integer", "null"], minimum: 0 }
+        accessible_file_count: { type: ["integer", "null"], minimum: 0 }
+        accessible_folder_count: { type: ["integer", "null"], minimum: 0 }
+
+    DashboardResponse:
+      type: object
+      additionalProperties: false
+      required: [storage, recent_files, recent_activity, active_uploads]
+      properties:
+        storage: { $ref: '#/components/schemas/StorageResponse' }
+        recent_files:
+          type: array
+          items: { $ref: '#/components/schemas/NodeSummary' }
+        recent_activity:
+          type: array
+          items: { $ref: '#/components/schemas/ActivityItem' }
+        active_uploads:
+          type: array
+          items: { $ref: '#/components/schemas/UploadStatusResponse' }
+
+    HeartbeatResponse:
+      type: object
+      additionalProperties: false
+      required: [status, server_time, state_db, objects_volume, idle_expires_at]
+      properties:
+        status: { type: string, enum: [connected, degraded] }
+        server_time: { type: string, format: date-time }
+        state_db: { type: string, enum: [ok] }
+        objects_volume: { type: string, enum: [ok, unavailable] }
+        idle_expires_at: { type: string, format: date-time }
+
+    ActivityItem:
+      type: object
+      additionalProperties: false
+      required: [id, actor_id, target_type, target_id, action, result, bytes, occurred_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_id: { type: ["string", "null"], format: uuid }
+        target_type: { type: ["string", "null"] }
+        target_id: { type: ["string", "null"] }
+        action: { type: string }
+        result: { type: string, enum: [success, denied, failure, error] }
+        bytes: { type: ["integer", "null"], minimum: 0 }
+        occurred_at: { type: string, format: date-time }
+        context: { type: ["object", "null"] }
+
+    ActivityListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ActivityItem' }
+        next_cursor: { type: ["string", "null"] }
+
+    AdminDeviceResponse:
+      type: object
+      additionalProperties: false
+      required: [sampled_at, hostname, os_version, cpu_percent, memory_total_bytes, memory_used_bytes, boot_time, machine_net_bytes_sent, machine_net_bytes_recv, app_bytes_sent, app_bytes_received, service_status, tunnel_ready, smart_status, sqlite_version, wal_size_bytes]
+      properties:
+        sampled_at: { type: string, format: date-time }
+        hostname: { type: string }
+        os_version: { type: string }
+        cpu_percent: { type: number, minimum: 0, maximum: 100 }
+        memory_total_bytes: { type: integer, minimum: 0 }
+        memory_used_bytes: { type: integer, minimum: 0 }
+        boot_time: { type: string, format: date-time }
+        machine_net_bytes_sent: { type: integer, minimum: 0 }
+        machine_net_bytes_recv: { type: integer, minimum: 0 }
+        app_bytes_sent: { type: integer, minimum: 0 }
+        app_bytes_received: { type: integer, minimum: 0 }
+        service_status: { type: string, enum: [running, stopped, unknown] }
+        tunnel_ready: { type: ["boolean", "null"] }
+        smart_status: { type: ["string", "null"] }
+        sqlite_version: { type: string }
+        wal_size_bytes: { type: integer, minimum: 0 }
+
+    BackupRunItem:
+      type: object
+      additionalProperties: false
+      required: [run_id, retention_tier, status, snapshot_id, object_count, total_bytes, sqlite_integrity_ok, sqlite_fk_ok, manifest_verified, started_at, completed_at, error_code]
+      properties:
+        run_id: { type: string, format: uuid }
+        retention_tier: { type: string, enum: [daily, weekly, pre_migration, manual] }
+        status: { type: string, enum: [running, verifying, verified, failed] }
+        snapshot_id: { type: string }
+        object_count: { type: ["integer", "null"], minimum: 0 }
+        total_bytes: { type: ["integer", "null"], minimum: 0 }
+        sqlite_integrity_ok: { type: ["boolean", "null"] }
+        sqlite_fk_ok: { type: ["boolean", "null"] }
+        manifest_verified: { type: ["boolean", "null"] }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: ["string", "null"], format: date-time }
+        error_code: { type: ["string", "null"] }
+
+    AdminBackupsResponse:
+      type: object
+      additionalProperties: false
+      required: [last_verified_at, backup_age_seconds, items, next_cursor]
+      properties:
+        last_verified_at: { type: ["string", "null"], format: date-time }
+        backup_age_seconds: { type: ["integer", "null"], minimum: 0 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BackupRunItem' }
+        next_cursor: { type: ["string", "null"] }
+
+    JobItem:
+      type: object
+      additionalProperties: false
+      required: [run_id, kind, target_id, status, attempt, heartbeat_at, started_at, finished_at, error_code]
+      properties:
+        run_id: { type: string, format: uuid }
+        kind: { type: string }
+        target_id: { type: ["string", "null"] }
+        status: { type: string, enum: [queued, running, succeeded, failed, needs_review, cancelled] }
+        attempt: { type: integer, minimum: 0 }
+        heartbeat_at: { type: ["string", "null"], format: date-time }
+        started_at: { type: ["string", "null"], format: date-time }
+        finished_at: { type: ["string", "null"], format: date-time }
+        error_code: { type: ["string", "null"] }
+
+    AdminJobsResponse:
+      type: object
+      additionalProperties: false
+      required: [needs_review_count, items, next_cursor]
+      properties:
+        needs_review_count: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/JobItem' }
+        next_cursor: { type: ["string", "null"] }
